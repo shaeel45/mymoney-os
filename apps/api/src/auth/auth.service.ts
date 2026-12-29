@@ -1,0 +1,82 @@
+import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { PrismaService } from '../database/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { Prisma } from '../generated/prisma/client';
+import { hashPassword, verifyPassword } from './password';
+
+const REFRESH_DAYS = 30;
+const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
+
+export interface AccessClaims { sub: string; fam: string }
+
+@Injectable()
+export class AuthService {
+  // Used when the email is unknown, so both failures take similar time.
+  private readonly dummyHash = hashPassword(randomUUID());
+
+  constructor(
+    private readonly db: PrismaService,
+    private readonly jwt: JwtService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async login(email: string, password: string) {
+    const user = await this.db.user.findUnique({ where: { email: email.toLowerCase() } });
+    const ok = await verifyPassword(user?.passwordHash ?? (await this.dummyHash), password);
+    if (!user || !ok) throw new UnauthorizedException('Wrong email or password');
+    return this.db.$transaction(async (tx) => {
+      await this.audit.record(tx, 'auth.login', 'User', user.id);
+      return this.issue(tx, user.id, randomUUID());
+    });
+  }
+
+  /** Rotates the refresh token. Presenting a used token ends the whole session family. */
+  async refresh(refreshToken: string) {
+    const session = await this.db.session.findUnique({ where: { refreshHash: sha256(refreshToken) } });
+    if (!session || session.expiresAt < new Date()) throw new UnauthorizedException('Session expired');
+
+    const tokens = await this.db.$transaction(async (tx) => {
+      const { count } = await tx.session.updateMany({
+        where: { id: session.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      return count === 1 ? this.issue(tx, session.userId, session.familyId) : null;
+    });
+    if (!tokens) {
+      await this.revokeFamily(session.familyId, 'auth.refresh_reuse');
+      throw new UnauthorizedException('Session expired');
+    }
+    return tokens;
+  }
+
+  logout(familyId: string) {
+    return this.revokeFamily(familyId, 'auth.logout');
+  }
+
+  async isActive(familyId: string) {
+    return (await this.db.session.count({ where: { familyId, revokedAt: null, expiresAt: { gt: new Date() } } })) > 0;
+  }
+
+  private async revokeFamily(familyId: string, action: string) {
+    await this.db.$transaction(async (tx) => {
+      await tx.session.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await this.audit.record(tx, action, 'Session', familyId);
+    });
+  }
+
+  private async issue(tx: Prisma.TransactionClient, userId: string, familyId: string) {
+    const refreshToken = randomBytes(32).toString('base64url');
+    await tx.session.create({
+      data: {
+        userId,
+        familyId,
+        refreshHash: sha256(refreshToken),
+        expiresAt: new Date(Date.now() + REFRESH_DAYS * 86_400_000),
+      },
+    });
+    const claims: AccessClaims = { sub: userId, fam: familyId };
+    return { accessToken: await this.jwt.signAsync(claims), refreshToken, expiresInSeconds: 900 };
+  }
+}

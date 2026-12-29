@@ -1,0 +1,40 @@
+# Keep this repository private. Secrets are listed in README.md.
+name: database-backup
+on:
+  schedule:
+    - cron: '0 19 * * *' # 00:00 in Karachi
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    services:
+      verify:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: verify-only }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL 17 client, age and rclone
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17 age rclone
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Back up, test-restore, encrypt, upload
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          VERIFY_DATABASE_URL: postgresql://postgres:verify-only@127.0.0.1:5432/postgres
+          AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
+          RCLONE_REMOTES: ${{ secrets.RCLONE_REMOTES }}
+          SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          test -n "$RCLONE_REMOTES" || { echo "RCLONE_REMOTES is required: the runner's disk is discarded"; exit 1; }
+          printf '%s' "$SUPABASE_CA_CERT" > /tmp/supabase-ca.crt
+          mkdir -p ~/.config/rclone && printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          infra/backup/backup.sh

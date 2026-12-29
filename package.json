@@ -1,0 +1,15 @@
+{
+  "name": "mymoney-os",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "db:up": "docker compose -f infra/docker-compose.yml up -d",
+    "generate": "npm run generate -w @mymoney/api",
+    "build": "npm run build -w @mymoney/contracts && npm run generate && npm run build -w @mymoney/api",
+    "migrate": "npm run migrate -w @mymoney/api",
+    "create-owner": "npm run create-owner -w @mymoney/api",
+    "start": "npm run start -w @mymoney/api",
+    "test": "npm run build && npm run test -w @mymoney/api"
+  }
+}

@@ -1,0 +1,148 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["app"]
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+  @@schema("app")
+}
+
+enum AccountKind {
+  BANK
+  WALLET
+  CASH
+  CUSTOM
+  RECEIVABLE
+  PAYABLE
+  INVESTMENT
+  COMMITTEE
+  CATEGORY
+  SYSTEM
+  @@schema("app")
+}
+
+enum EntryType {
+  OPENING
+  INCOME
+  EXPENSE
+  TRANSFER
+  REFUND
+  ADJUSTMENT
+  REVERSAL
+  @@schema("app")
+}
+
+enum Side {
+  DEBIT
+  CREDIT
+  @@schema("app")
+}
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  sessions     Session[]
+  @@schema("app")
+}
+
+model Session {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  refreshHash String    @unique
+  familyId    String
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  @@index([familyId])
+  @@schema("app")
+}
+
+model LedgerAccount {
+  id         String          @id @default(uuid())
+  name       String
+  type       AccountType
+  kind       AccountKind
+  parentId   String?
+  parent     LedgerAccount?  @relation("Tree", fields: [parentId], references: [id])
+  children   LedgerAccount[] @relation("Tree")
+  isLiquid   Boolean         @default(false)
+  archivedAt DateTime?       @db.Timestamptz(3)
+  lines      JournalLine[]
+  @@unique([type, name])
+  @@schema("app")
+}
+
+model Counterparty {
+  id      String         @id @default(uuid())
+  name    String         @unique
+  entries JournalEntry[]
+  @@schema("app")
+}
+
+model JournalEntry {
+  id             String        @id @default(uuid())
+  type           EntryType
+  occurredOn     DateTime      @db.Date
+  postedAt       DateTime      @default(now()) @db.Timestamptz(3)
+  description    String
+  notes          String?
+  paymentMethod  String?
+  counterpartyId String?
+  counterparty   Counterparty? @relation(fields: [counterpartyId], references: [id])
+  idempotencyKey String        @unique
+  requestHash    String
+  reversalOfId   String?       @unique
+  reversalOf     JournalEntry? @relation("Reversal", fields: [reversalOfId], references: [id])
+  reversedBy     JournalEntry? @relation("Reversal")
+  lines          JournalLine[]
+  @@index([occurredOn])
+  @@schema("app")
+}
+
+model JournalLine {
+  id        String        @id @default(uuid())
+  entryId   String
+  entry     JournalEntry  @relation(fields: [entryId], references: [id])
+  accountId String
+  account   LedgerAccount @relation(fields: [accountId], references: [id])
+  side      Side
+  amount    Decimal       @db.Decimal(18, 2)
+  @@index([accountId])
+  @@index([entryId])
+  @@schema("app")
+}
+
+model BackupRun {
+  id              String    @id @default(uuid())
+  startedAt       DateTime  @default(now()) @db.Timestamptz(3)
+  finishedAt      DateTime? @db.Timestamptz(3)
+  succeeded       Boolean   @default(false)
+  fileName        String?
+  sha256          String?
+  sizeBytes       BigInt?
+  restoreTestedAt DateTime? @db.Timestamptz(3)
+  @@schema("app")
+}
+
+model AuditLog {
+  id       String   @id @default(uuid())
+  at       DateTime @default(now()) @db.Timestamptz(3)
+  action   String
+  entity   String
+  entityId String
+  meta     Json?
+  @@schema("app")
+}

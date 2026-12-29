@@ -1,0 +1,10 @@
+node_modules/
+dist/
+apps/api/src/generated/
+.env
+*.env.local
+backups/
+*.dump
+*.age
+*.key
+infra/supabase/*.crt
