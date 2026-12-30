@@ -45,9 +45,10 @@ snap_pid=$SNAP_PID
 printf 'COMMIT;\n\\q\n' >&"${SNAP[1]}"
 wait "$snap_pid"
 
-restore_into "$VERIFY_DATABASE_URL" "$verify_db" "$work/db.dump" "$work/manifest.txt"
+cp "$HERE/manifest.sql" "$work/manifest.sql"
+restore_into "$VERIFY_DATABASE_URL" "$verify_db" "$work/db.dump" "$work/manifest.txt" "$work/manifest.sql"
 
-tar -C "$work" -cf - db.dump manifest.txt | age -r "$AGE_RECIPIENT" -o "$out/$file"
+tar -C "$work" -cf - db.dump manifest.txt manifest.sql | age -r "$AGE_RECIPIENT" -o "$out/$file"
 sha="$(sha256sum "$out/$file" | cut -d' ' -f1)"
 size="$(stat -c %s "$out/$file")"
 for remote in ${RCLONE_REMOTES:-}; do

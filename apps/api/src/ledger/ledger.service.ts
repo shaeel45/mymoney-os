@@ -41,6 +41,7 @@ const present = (e: Entry) => ({
   lines: e.lines.map((l) => ({
     accountId: l.accountId,
     accountName: l.account.name,
+    accountType: l.account.type,
     side: l.side,
     amount: l.amount.toFixed(2),
   })),

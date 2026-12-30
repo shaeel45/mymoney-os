@@ -1,8 +1,60 @@
-# MyMoney OS: backend (Milestone 1)
+# MyMoney OS (Milestones 1 to 3)
 
-NestJS 11, Prisma 7.10, PostgreSQL 17. There is no Android app yet.
+Backend: NestJS 11, Prisma 7.10, PostgreSQL 17. App: Expo SDK 58, Android.
 
-## Local setup
+## Updating from Milestone 2
+
+This version changes the database (one new table, `Reconciliation`).
+
+1. If backups are set up, take one **before** extracting the new zip (run the workflow by hand).
+2. Extract the zip over your folder, then `npm install` and `npm run build`.
+3. `npm run migrate`
+4. Run `infra/db/grants.sql` again, as `postgres`, in Supabase's SQL Editor. Without this the new
+   screens and the backup fail with "permission denied".
+5. Restart the API, commit and push (so the nightly backup uses the new files), and rebuild the APK.
+
+Older backups can still be restored with the new `restore.sh`.
+
+## Checking your money (monthly)
+
+1. Open an account, then **Check against a statement**. Enter the statement or counted cash balance and its date.
+2. If it does not match, tick off the listed entries against the statement and add what is missing.
+3. Only if you cannot find the cause, record an adjustment. It stays visible in reports.
+4. Open **Reports**, then **Check my books**.
+
+## Android app
+
+### 1. Give the phone an HTTPS address for your API
+
+Start the API (`npm start`), then use one of:
+
+- **Quick test:** `cloudflared tunnel --url http://localhost:3000`. It prints an `https://...trycloudflare.com`
+  address that is public and changes on every restart, so use a strong password.
+- **Stable and private:** install Tailscale on the computer and phone, then `tailscale serve --bg 3000`.
+
+The app works only while your computer and API are running. Offline, new entries wait on the phone.
+
+### 2. Build the APK (Expo EAS, needs a free Expo account)
+
+```bash
+git init && git add -A && git commit -m "MyMoney OS"   # skip if already a repository
+cd apps/mobile
+npx eas-cli@latest login
+npx eas-cli@latest init
+npx eas-cli@latest build -p android --profile preview
+```
+
+Open the link it prints on your phone, download the APK and allow installing from that source. Let EAS
+create the signing key, and back it up with `npx eas-cli@latest credentials`: updates must use the same key.
+
+### 3. First use
+
+Sign in with the server address and your owner login. Set each account's opening balance from
+**Accounts**, then add entries with **+**. If the server address changes, sign out and sign in again.
+
+To run it without building an APK, `npm run start -w @mymoney/mobile` and open it in Expo Go.
+
+## Backend setup
 
 Needs Node 22+, Docker and a bash shell (Git Bash or WSL on Windows).
 
@@ -27,8 +79,9 @@ npm start                                     # http://127.0.0.1:3000/v1/health
 ## Tests
 
 ```bash
+npm run test:mobile          # app: types and logic, no database needed
 npm run db:up
-npm test
+npm run test:api             # backend
 ```
 
 Tests drop and recreate a local database named `mymoney_test`. They refuse remote servers.
@@ -44,6 +97,10 @@ reused only when retrying that same entry. Amounts are strings, e.g. `"1500.50"`
 | `POST /auth/login`, `/auth/refresh`, `/auth/logout` | Session |
 | `GET`, `POST /accounts`; `PATCH /accounts/:id` | Accounts, including investment, receivable, payable |
 | `GET /accounts/summary` | Assets, liabilities, net worth, liquid assets |
+| `GET /reports/monthly?month=YYYY-MM` | Savings, categories, net worth change, money in and out per account |
+| `GET /reports/net-worth?months=12` | Net worth at each month end |
+| `GET /reports/validation` | Checks that the books add up, plus warnings |
+| `GET`, `POST /reconciliations` | Compare a statement balance (`accountId`, `asOf`, `statementBalance`) |
 | `POST /accounts/:id/opening-balance` * | One active opening balance per account |
 | `GET`, `POST /categories` | Income and expense categories |
 | `GET /transactions`, `/transactions/:id` | Filters: `accountId`, `from`, `to`, `cursor`, `limit` |
@@ -109,7 +166,13 @@ Do this drill monthly.
 
 ## Known gaps
 
+- The app has not been run on a phone or emulator, and no APK has been built from it yet.
+- Not in the app yet: payment method, attachments, renaming categories, a date picker (dates are typed).
+- No "available to spend" figure; it needs upcoming bills and committees (Milestone 4).
+
 - No password change or reset.
-- Balances may go negative; reconciliation arrives in Milestone 3.
+- Balances may go negative; "Check my books" warns about it.
+- Investments count at the amount put in; valuations arrive in Milestone 4.
+- No report export yet.
 - Login limits are per network address; configure the trusted proxy when hosting is chosen.
 - Expired sessions are not cleaned up.

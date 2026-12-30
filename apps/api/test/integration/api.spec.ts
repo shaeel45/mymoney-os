@@ -270,6 +270,201 @@ describe('database rules hold even without the API', () => {
   });
 });
 
+describe('monthly report', () => {
+  it('counts each month once, with refunds reducing expenses', async () => {
+    const report = async (month: string) => (await get(`/reports/monthly?month=${month}`).expect(200)).body;
+    await post({ type: 'INCOME', accountId: ids.UBL, categoryId: ids.Salary, amount: '900', occurredOn: '2025-03-31', description: 'March pay' });
+    await post({ type: 'EXPENSE', accountId: ids.UBL, categoryId: ids.Food, amount: '200', occurredOn: '2025-03-01', description: 'Food' });
+    await post({ type: 'EXPENSE', accountId: ids.UBL, categoryId: ids.Bills, amount: '1000', occurredOn: '2025-03-15', description: 'Bill' });
+    await post({ type: 'REFUND', accountId: ids.UBL, categoryId: ids.Food, amount: '50', occurredOn: '2025-03-20', description: 'Refund' });
+    await post({ type: 'TRANSFER', fromAccountId: ids.UBL, toAccountId: ids.EasyPaisa, amount: '400', occurredOn: '2025-03-20', description: 'Move' });
+    await post({ type: 'EXPENSE', accountId: ids.UBL, categoryId: ids.Food, amount: '7', occurredOn: '2025-04-01', description: 'April' });
+    const march = await report('2025-03');
+    expect(march).toMatchObject({ income: '900.00', expenses: '1150.00', savings: '-250.00' });
+    expect(march.categories.map((c: { name: string }) => c.name)).toEqual(['Bills', 'Salary', 'Food']);
+    expect(await report('2025-02')).toMatchObject({ income: '0.00', expenses: '0.00', categories: [] });
+    await get('/reports/monthly?month=2025-13').expect(400);
+    await http().get('/v1/reports/monthly?month=2025-03').expect(401);
+  });
+});
+
+describe('reconciliation', () => {
+  let account = '';
+  const entry = (type: 'EXPENSE' | 'INCOME', amount: string, occurredOn: string) =>
+    post({ type, accountId: account, categoryId: type === 'EXPENSE' ? ids.Food : ids.Salary, amount, occurredOn, description: 'r' });
+  const reconcile = async (asOf: string, statementBalance: string) =>
+    (await send('/reconciliations', { accountId: account, asOf, statementBalance }).expect(201)).body;
+  const history = async () => (await get(`/reconciliations?accountId=${account}`).expect(200)).body;
+
+  beforeAll(async () => {
+    account = (await send('/accounts', { name: 'Recon Bank', kind: 'BANK' }).expect(201)).body.id;
+    await send(`/accounts/${account}/opening-balance`, { amount: '1000', occurredOn: '2024-01-01' }).expect(201);
+    await entry('EXPENSE', '100', '2024-01-10');
+    await entry('EXPENSE', '5', '2024-02-02');
+  });
+
+  it('8. identifies a balance discrepancy, and shows when it is fixed', async () => {
+    const result = await reconcile('2024-01-31', '850');
+    expect(result).toMatchObject({ ledgerBalance: '900.00', difference: '-50.00', status: 'MISMATCHED', changedSince: false });
+    await entry('EXPENSE', '50', '2024-01-20');
+    expect((await history())[0]).toMatchObject({ ledgerBalance: '850.00', difference: '0.00', status: 'MATCHED', changedSince: true });
+  });
+
+  it('flags a match that a later back-dated entry breaks', async () => {
+    expect(await reconcile('2024-02-29', '845')).toMatchObject({ status: 'MATCHED' });
+    await entry('INCOME', '1', '2024-02-10');
+    expect((await history())[0]).toMatchObject({ asOf: '2024-02-29', difference: '-1.00', status: 'MISMATCHED', changedSince: true });
+  });
+
+  it('accepts an overdrawn statement and rejects what cannot be reconciled', async () => {
+    expect(await reconcile('2023-12-31', '-25.50')).toMatchObject({ ledgerBalance: '0.00', difference: '-25.50' });
+    await send('/reconciliations', { accountId: ids.Food, asOf: '2024-01-31', statementBalance: '1' }).expect(400);
+    await send('/reconciliations', { accountId: account, asOf: '2999-01-01', statementBalance: '1' }).expect(400);
+    await send('/reconciliations', { accountId: account, asOf: '2024-01-31', statementBalance: 1 }).expect(400);
+    await http().get('/v1/reconciliations').expect(401);
+  });
+
+  it('cannot be rewritten', async () => {
+    await expect(owner.query('UPDATE app."Reconciliation" SET "statementBalance" = 0')).rejects.toThrow('LEDGER_IMMUTABLE');
+    await expect(owner.query('DELETE FROM app."Reconciliation"')).rejects.toThrow('LEDGER_IMMUTABLE');
+  });
+});
+
+describe('reports match an independently kept test ledger', () => {
+  // A small seeded generator, so a failure can be repeated.
+  let seed = 20261230;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const rupees = (p: number) => `${p < 0 ? '-' : ''}${Math.floor(Math.abs(p) / 100)}.${String(Math.abs(p) % 100).padStart(2, '0')}`;
+  const months = ['2019-01', '2019-02', '2019-03', '2019-04'];
+  type Move = { month: string; own: Record<string, number>; income: number; expense: number; opening: number; adjust: number };
+  const moves: Move[] = [];
+  let a = '', b = '', card = '';
+
+  beforeAll(async () => {
+    const make = async (name: string, kind: string) => (await send('/accounts', { name, kind }).expect(201)).body.id as string;
+    [a, b, card] = [await make('Model bank', 'BANK'), await make('Model cash', 'CASH'), await make('Model debt', 'PAYABLE')];
+    const blank = (month: string): Move => ({ month, own: {}, income: 0, expense: 0, opening: 0, adjust: 0 });
+
+    for (const [id, value] of [[a, 5_000_00], [b, 700_00], [card, 900_00]] as const) {
+      await send(`/accounts/${id}/opening-balance`, { amount: rupees(value), occurredOn: '2019-01-01' }).expect(201);
+      moves.push({ ...blank('2019-01'), own: { [id]: value }, opening: id === card ? -value : value });
+    }
+
+    const posted: { id: string; move: Move }[] = [];
+    for (let i = 0; i < 60; i++) {
+      const month = months[random(months.length)];
+      const occurredOn = `${month}-${String(1 + random(28)).padStart(2, '0')}`;
+      const paisa = 1 + random(50_000);
+      const amount = rupees(paisa);
+      const asset = random(2) ? a : b;
+      const other = asset === a ? b : a;
+      const move = blank(month);
+      const common = { amount, occurredOn, description: 'model' };
+      let body: object;
+      switch (random(7)) {
+        case 0: body = { type: 'INCOME', accountId: asset, categoryId: ids.Salary, ...common }; move.own = { [asset]: paisa }; move.income = paisa; break;
+        case 1: body = { type: 'EXPENSE', accountId: asset, categoryId: ids.Food, ...common }; move.own = { [asset]: -paisa }; move.expense = paisa; break;
+        case 2: body = { type: 'EXPENSE', accountId: card, categoryId: ids.Bills, ...common }; move.own = { [card]: paisa }; move.expense = paisa; break;
+        case 3: body = { type: 'REFUND', accountId: asset, categoryId: ids.Food, ...common }; move.own = { [asset]: paisa }; move.expense = -paisa; break;
+        case 4:
+          body = { type: 'TRANSFER', fromAccountId: asset, toAccountId: other, fee: '3', feeCategoryId: ids['Bank charges'], ...common };
+          move.own = { [asset]: -paisa - 300, [other]: paisa }; move.expense = 300; break;
+        case 5: body = { type: 'TRANSFER', fromAccountId: asset, toAccountId: card, ...common }; move.own = { [asset]: -paisa, [card]: -paisa }; break;
+        default: body = { type: 'ADJUSTMENT', accountId: asset, direction: 'DECREASE', ...common }; move.own = { [asset]: -paisa }; move.adjust = -paisa;
+      }
+      posted.push({ id: (await post(body)).id, move });
+      moves.push(move);
+    }
+    // Reverse some entries: the model simply forgets them.
+    for (let i = 0; i < 8; i++) {
+      const [victim] = posted.splice(random(posted.length), 1);
+      await send(`/transactions/${victim.id}/reverse`, { reason: 'model' }).expect(201);
+      moves.splice(moves.indexOf(victim.move), 1);
+    }
+  });
+
+  const upTo = (month: string, id: string) => moves.filter((m) => m.month <= month).reduce((s, m) => s + (m.own[id] ?? 0), 0);
+  const inMonth = (month: string, key: 'income' | 'expense' | 'opening' | 'adjust') =>
+    moves.filter((m) => m.month === month).reduce((s, m) => s + m[key], 0);
+
+  it.each(months)('monthly report for %s', async (month) => {
+    const report = (await get(`/reports/monthly?month=${month}`).expect(200)).body;
+    const worth = (m: string) => upTo(m, a) + upTo(m, b) - upTo(m, card);
+    expect(report).toMatchObject({
+      income: rupees(inMonth(month, 'income')),
+      expenses: rupees(inMonth(month, 'expense')),
+      closingNetWorth: rupees(worth(month)),
+      openingBalances: rupees(inMonth(month, 'opening')),
+      adjustments: rupees(inMonth(month, 'adjust')),
+    });
+    const paisa = (v: string) => Math.round(Number(v) * 100);
+    expect(paisa(report.closingNetWorth) - paisa(report.openingNetWorth)).toBe(
+      paisa(report.savings) + paisa(report.openingBalances) + paisa(report.adjustments),
+    );
+    for (const row of report.accounts) {
+      expect(row.closing).toBe(rupees(upTo(month, row.id)));
+      const sign = paisa(row.moneyIn) - paisa(row.moneyOut);
+      expect(sign).toBe(paisa(row.closing) - paisa(row.opening));
+    }
+  });
+
+  it('reconciles each account against the model', async () => {
+    for (const id of [a, b, card]) {
+      const res = await send('/reconciliations', { accountId: id, asOf: '2019-04-30', statementBalance: rupees(upTo('2019-04', id)) }).expect(201);
+      expect(res.body.status).toBe('MATCHED');
+    }
+  });
+
+  it('net worth history matches the model month by month', async () => {
+    // The model lives in 2019, before every other test entry.
+    const service = app.get((await import('../../src/reports/reports.service')).ReportsService);
+    const { points } = await service.netWorth(4, '2019-04-30');
+    expect(points.map((p) => [p.month, p.netWorth])).toEqual(
+      months.map((m) => [m, rupees(upTo(m, a) + upTo(m, b) - upTo(m, card))]),
+    );
+  });
+
+  it('net worth history ends at today’s net worth', async () => {
+    const { points } = (await get('/reports/net-worth?months=36').expect(200)).body;
+    expect(points).toHaveLength(36);
+    expect(points[35].netWorth).toBe(await netWorth());
+    await get('/reports/net-worth?months=0').expect(400);
+  });
+});
+
+describe('accounting validation', () => {
+  const validate = async () => (await get('/reports/validation').expect(200)).body;
+
+  it('passes on the test ledger and lists what needs attention', async () => {
+    const result = await validate();
+    expect(result.checks.map((c: { ok: boolean }) => c.ok)).toEqual([true, true, true, true]);
+    expect(result.ok).toBe(true);
+    expect(result.warnings.join(' ')).toContain('has never been reconciled');
+  });
+
+  it('detects a damaged ledger', async () => {
+    const id = randomUUID();
+    const toggle = async (state: 'ENABLE' | 'DISABLE') => {
+      for (const table of ['JournalEntry', 'JournalLine']) await owner.query(`ALTER TABLE app."${table}" ${state} TRIGGER USER`);
+    };
+    await toggle('DISABLE');
+    try {
+      await owner.query(`INSERT INTO app."JournalEntry" ("id","type","occurredOn","description","idempotencyKey","requestHash")
+        VALUES ('${id}','EXPENSE','2024-01-01','damage','${id}','x')`);
+      await owner.query(`INSERT INTO app."JournalLine" ("id","entryId","accountId","side","amount")
+        VALUES ('${randomUUID()}','${id}','${ids.UBL}','DEBIT', 7)`);
+      const result = await validate();
+      expect(result.ok).toBe(false);
+      expect(result.checks.filter((c: { ok: boolean }) => !c.ok).map((c: { id: string }) => c.id)).toEqual(['entries', 'trial', 'equation']);
+    } finally {
+      await owner.query(`DELETE FROM app."JournalLine" WHERE "entryId" = '${id}'`);
+      await owner.query(`DELETE FROM app."JournalEntry" WHERE "id" = '${id}'`);
+      await toggle('ENABLE');
+    }
+    expect((await validate()).ok).toBe(true);
+  });
+});
+
 it('limits repeated login attempts', async () => {
   const statuses: number[] = [];
   for (let i = 0; i < 6; i++) {

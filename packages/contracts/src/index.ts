@@ -6,6 +6,9 @@ export const money = z
   .regex(/^(0|[1-9]\d{0,14})(\.\d{1,2})?$/, 'Use a plain decimal string with up to 2 places')
   .refine((v) => /[1-9]/.test(v), 'Amount must be greater than zero');
 
+/** A balance can be zero or negative (an overdraft, for example). */
+export const signedMoney = z.string().regex(/^-?(0|[1-9]\d{0,14})(\.\d{1,2})?$/, 'Use a plain decimal string with up to 2 places');
+
 const id = z.uuid();
 const text = z.string().trim().min(1).max(200);
 
@@ -49,6 +52,18 @@ export const listTransactionsSchema = z.strictObject({
 });
 
 export const accountKinds = ['BANK', 'WALLET', 'CASH', 'CUSTOM', 'RECEIVABLE', 'PAYABLE', 'INVESTMENT'] as const;
+
+export const monthlyReportSchema = z.strictObject({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM'),
+});
+
+export const netWorthSchema = z.strictObject({ months: z.coerce.number().int().min(1).max(36).default(12) });
+
+export const reconcileSchema = z.strictObject({ accountId: id, asOf: z.iso.date(), statementBalance: signedMoney });
+
+export const listReconciliationsSchema = z.strictObject({ accountId: id.optional() });
+
+export type Reconcile = z.infer<typeof reconcileSchema>;
 
 export const createAccountSchema = z.strictObject({
   name: z.string().trim().min(1).max(100),

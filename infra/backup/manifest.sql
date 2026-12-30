@@ -5,6 +5,7 @@ SELECT 'counterparties ' || count(*) FROM "app"."Counterparty";
 SELECT 'entries ' || count(*) FROM "app"."JournalEntry";
 SELECT 'lines ' || count(*) FROM "app"."JournalLine";
 SELECT 'audit ' || count(*) FROM "app"."AuditLog";
+SELECT 'reconciliations ' || count(*) FROM "app"."Reconciliation";
 SELECT 'balance ' || "accountId" || ' ' || sum(CASE WHEN "side" = 'DEBIT' THEN "amount" ELSE -"amount" END)
   FROM "app"."JournalLine" GROUP BY "accountId" ORDER BY "accountId";
 SELECT 'broken_entries ' || count(*) FROM (

@@ -12,6 +12,8 @@ import { LedgerService } from './ledger/ledger.service';
 import { TransactionsController } from './ledger/transactions.controller';
 import { AuditController } from './audit/audit.controller';
 import { HealthController } from './health.controller';
+import { ReportsController } from './reports/reports.controller';
+import { ReportsService } from './reports/reports.service';
 
 function jwtSecret() {
   const secret = process.env.JWT_SECRET;
@@ -27,7 +29,7 @@ function jwtSecret() {
     }),
     ThrottlerModule.forRoot([{ limit: 30, ttl: 60_000 }]),
   ],
-  controllers: [AuthController, AccountsController, TransactionsController, AuditController, HealthController],
-  providers: [AuthService, AccountsService, LedgerService, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [AuthController, AccountsController, TransactionsController, AuditController, ReportsController, HealthController],
+  providers: [AuthService, AccountsService, LedgerService, ReportsService, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

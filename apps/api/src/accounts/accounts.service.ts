@@ -12,8 +12,8 @@ export interface AccountBalance {
 export class AccountsService {
   constructor(private readonly db: PrismaService, private readonly audit: AuditService) {}
 
-  /** Balances are always summed from journal lines; nothing is cached. */
-  balances(): Promise<AccountBalance[]> {
+  /** Balances are always summed from journal lines; nothing is cached. `asOf` includes that whole day. */
+  balances(asOf = '9999-12-31'): Promise<AccountBalance[]> {
     return this.db.$queryRaw<AccountBalance[]>`
       SELECT a."id", a."name", a."type"::text AS "type", a."kind"::text AS "kind", a."isLiquid",
              a."archivedAt" IS NOT NULL AS "archived",
@@ -22,7 +22,9 @@ export class AccountsService {
                 WHEN (l."side" = 'DEBIT') = (a."type" IN ('ASSET', 'EXPENSE')) THEN l."amount"
                 ELSE -l."amount" END), 0))::numeric(18,2)::text AS "balance"
       FROM "app"."LedgerAccount" a
-      LEFT JOIN "app"."JournalLine" l ON l."accountId" = a."id"
+      LEFT JOIN ("app"."JournalLine" l
+                 JOIN "app"."JournalEntry" e ON e."id" = l."entryId" AND e."occurredOn" <= ${asOf}::date)
+             ON l."accountId" = a."id"
       GROUP BY a."id"
       ORDER BY a."type", a."name"`;
   }

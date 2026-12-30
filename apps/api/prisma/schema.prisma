@@ -81,6 +81,7 @@ model LedgerAccount {
   isLiquid   Boolean         @default(false)
   archivedAt DateTime?       @db.Timestamptz(3)
   lines      JournalLine[]
+  reconciliations Reconciliation[]
   @@unique([type, name])
   @@schema("app")
 }
@@ -122,6 +123,19 @@ model JournalLine {
   amount    Decimal       @db.Decimal(18, 2)
   @@index([accountId])
   @@index([entryId])
+  @@schema("app")
+}
+
+/// What a bank statement or a cash count said, compared with the ledger. Never edited.
+model Reconciliation {
+  id               String        @id @default(uuid())
+  accountId        String
+  account          LedgerAccount @relation(fields: [accountId], references: [id])
+  asOf             DateTime      @db.Date
+  statementBalance Decimal       @db.Decimal(18, 2)
+  ledgerBalance    Decimal       @db.Decimal(18, 2)
+  createdAt        DateTime      @default(now()) @db.Timestamptz(3)
+  @@index([accountId, asOf])
   @@schema("app")
 }
 

@@ -3,7 +3,7 @@
 ## Scope and process
 - Private, single-user Android personal finance app. PKR, Asia/Karachi.
 - Work one milestone at a time and get the owner's approval before the next one.
-- Current state: Milestone 1 (backend) delivered; Milestone 2 (Android app) not started.
+- Current state: Milestones 1 to 3 delivered (app not yet confirmed on a device). Milestone 4 not started.
 - Never invent balances or transactions, and never use fake production data.
 - Do not report tests as passing unless they were run.
 - No destructive database operation without explicit approval.
@@ -20,6 +20,12 @@
 - No database URL or Supabase key in the mobile app.
 - Never log amounts, descriptions, passwords or tokens, or put them in audit metadata.
 - Tests run only against a local database.
+
+## Mobile app
+- Balances and totals come from the server; the app never calculates an authoritative figure.
+- Every posting sends an idempotency key, and a retry reuses it.
+- Only one token refresh may run at a time.
+- Keep tokens and queued entries in secure storage.
 
 ## Changing the database
 - Change `schema.prisma`, create a migration with `prisma migrate dev` on local Docker, review the SQL.
