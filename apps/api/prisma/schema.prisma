@@ -49,6 +49,26 @@ enum Side {
   @@schema("app")
 }
 
+enum Frequency {
+  MONTHLY
+  WEEKLY
+  @@schema("app")
+}
+
+enum Compliance {
+  SHARIAH
+  CONVENTIONAL
+  UNSPECIFIED
+  @@schema("app")
+}
+
+enum InvestmentEventKind {
+  CONTRIBUTION
+  REDEMPTION
+  INCOME
+  @@schema("app")
+}
+
 model User {
   id           String    @id @default(uuid())
   email        String    @unique
@@ -136,6 +156,118 @@ model Reconciliation {
   ledgerBalance    Decimal       @db.Decimal(18, 2)
   createdAt        DateTime      @default(now()) @db.Timestamptz(3)
   @@index([accountId, asOf])
+  @@schema("app")
+}
+
+model Setting {
+  key   String @id
+  value String
+  @@schema("app")
+}
+
+model Budget {
+  id         String   @id @default(uuid())
+  categoryId String
+  month      DateTime @db.Date
+  limit      Decimal  @db.Decimal(18, 2)
+  @@unique([categoryId, month])
+  @@schema("app")
+}
+
+/// A bill, salary or regular transfer. Nothing posts by itself.
+model RecurringRule {
+  id          String       @id @default(uuid())
+  name        String
+  type        EntryType
+  amount      Decimal      @db.Decimal(18, 2)
+  accountId   String
+  toAccountId String?
+  categoryId  String?
+  isSalary    Boolean      @default(false)
+  frequency   Frequency
+  startOn     DateTime     @db.Date
+  active      Boolean      @default(true)
+  occurrences Occurrence[]
+  @@schema("app")
+}
+
+/// One due date that was recorded (entryId) or skipped (no entry).
+model Occurrence {
+  id      String        @id @default(uuid())
+  ruleId  String
+  rule    RecurringRule @relation(fields: [ruleId], references: [id])
+  dueOn   DateTime      @db.Date
+  entryId String?       @unique
+  @@index([ruleId, dueOn])
+  @@schema("app")
+}
+
+model Investment {
+  id         String     @id @default(uuid())
+  accountId  String     @unique
+  category   String     @default("Other")
+  compliance Compliance @default(UNSPECIFIED)
+  maturityOn DateTime?  @db.Date
+  valuations Valuation[]
+  events     InvestmentEvent[]
+  @@schema("app")
+}
+
+model Valuation {
+  id           String     @id @default(uuid())
+  investmentId String
+  investment   Investment @relation(fields: [investmentId], references: [id])
+  asOf         DateTime   @db.Date
+  value        Decimal    @db.Decimal(18, 2)
+  @@unique([investmentId, asOf])
+  @@schema("app")
+}
+
+model InvestmentEvent {
+  id           String              @id @default(uuid())
+  investmentId String
+  investment   Investment          @relation(fields: [investmentId], references: [id])
+  entryId      String              @unique
+  kind         InvestmentEventKind
+  @@schema("app")
+}
+
+model Committee {
+  id                  String             @id @default(uuid())
+  name                String             @unique
+  installmentAmount   Decimal            @db.Decimal(18, 2)
+  totalInstallments   Int
+  frequency           Frequency
+  startOn             DateTime           @db.Date
+  expectedPayoutOn    DateTime?          @db.Date
+  expectedPayout      Decimal            @db.Decimal(18, 2)
+  paidBefore          Int                @default(0)
+  payoutBefore        Boolean            @default(false)
+  receivableAccountId String             @unique
+  payableAccountId    String             @unique
+  payments            CommitteePayment[]
+  @@schema("app")
+}
+
+/// number 0 is the payout; 1 and above are installments.
+model CommitteePayment {
+  id          String    @id @default(uuid())
+  committeeId String
+  committee   Committee @relation(fields: [committeeId], references: [id])
+  number      Int
+  entryId     String    @unique
+  @@index([committeeId])
+  @@schema("app")
+}
+
+/// People ledger. Accounts are created the first time money is lent or borrowed.
+model Person {
+  id                  String    @id @default(uuid())
+  name                String    @unique
+  receivableAccountId String?   @unique
+  payableAccountId    String?   @unique
+  lentDueOn           DateTime? @db.Date
+  borrowedDueOn       DateTime? @db.Date
   @@schema("app")
 }
 

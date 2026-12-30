@@ -8,7 +8,7 @@ import { isUniqueViolation } from '../common/prisma-errors';
 import { todayInKarachi, toDate, toDay } from '../common/dates';
 import * as rules from './posting-rules';
 
-type Tx = Prisma.TransactionClient;
+export type Tx = Prisma.TransactionClient;
 const INCLUDE = {
   lines: { include: { account: { select: { name: true, type: true } } } },
   counterparty: { select: { name: true } },
@@ -16,7 +16,7 @@ const INCLUDE = {
 } satisfies Prisma.JournalEntryInclude;
 type Entry = Prisma.JournalEntryGetPayload<{ include: typeof INCLUDE }>;
 
-interface Draft {
+export interface Draft {
   type: Prisma.JournalEntryCreateInput['type'];
   occurredOn: string;
   description: string;
@@ -25,6 +25,8 @@ interface Draft {
   counterpartyId?: string;
   reversalOfId?: string;
   lines: rules.Line[];
+  /** Runs in the same transaction, to link the entry to a budget item, committee and so on. */
+  after?: (entryId: string) => Promise<unknown>;
 }
 
 const present = (e: Entry) => ({
@@ -104,6 +106,24 @@ export class LedgerService {
       if (!original) throw new NotFoundException('Transaction not found');
       if (original.type === 'REVERSAL') throw new ConflictException('A reversal cannot be reversed');
       if (original.reversedBy) throw new ConflictException('This transaction is already reversed');
+      // Undoing an installment after the payout would corrupt the committee position.
+      const link = await tx.committeePayment.findUnique({ where: { entryId: id } });
+      if (link) {
+        // Committee entries are undone newest first: a payout depends on what was paid before it.
+        await this.lock(tx, link.committeeId);
+        const others = await tx.committeePayment.findMany({
+          where: {
+            committeeId: link.committeeId,
+            entryId: { not: id },
+            // An installment only depends on a payout; a payout depends on every installment.
+            ...(link.number > 0 && { number: 0 }),
+          },
+        });
+        const later = await tx.journalEntry.count({
+          where: { id: { in: others.map((p) => p.entryId) }, reversedBy: { is: null }, postedAt: { gt: original.postedAt } },
+        });
+        if (later) throw new ConflictException('Reverse the later committee entries first');
+      }
       return {
         type: 'REVERSAL',
         occurredOn: input.occurredOn ?? toDay(original.occurredOn),
@@ -151,7 +171,7 @@ export class LedgerService {
   }
 
   /** Atomic and idempotent: a repeated key returns the first result and posts nothing new. */
-  private async post(key: string, request: unknown, build: (tx: Tx) => Promise<Draft>) {
+  async post(key: string, request: unknown, build: (tx: Tx) => Promise<Draft>) {
     const requestHash = createHash('sha256').update(JSON.stringify(request)).digest('hex');
     const replay = async () => {
       const found = await this.db.journalEntry.findUnique({ where: { idempotencyKey: key }, include: INCLUDE });
@@ -165,13 +185,8 @@ export class LedgerService {
     if (earlier) return earlier;
     try {
       const entry = await this.db.$transaction(async (tx) => {
-        const { lines, occurredOn, ...data } = await build(tx);
-        const created = await tx.journalEntry.create({
-          data: { ...data, occurredOn: toDate(occurredOn), idempotencyKey: key, requestHash },
-        });
-        await tx.journalLine.createMany({ data: lines.map((l) => ({ ...l, entryId: created.id })) });
-        await this.audit.record(tx, 'transaction.post', 'JournalEntry', created.id, { type: data.type });
-        return tx.journalEntry.findUniqueOrThrow({ where: { id: created.id }, include: INCLUDE });
+        const id = await this.write(tx, key, requestHash, await build(tx));
+        return tx.journalEntry.findUniqueOrThrow({ where: { id }, include: INCLUDE });
       });
       return present(entry);
     } catch (e) {
@@ -183,6 +198,37 @@ export class LedgerService {
       if (e instanceof rules.PostingError) throw new BadRequestException(e.message);
       throw e;
     }
+  }
+
+  private async write(tx: Tx, key: string, requestHash: string, draft: Draft) {
+    const { lines, occurredOn, after, ...data } = draft;
+    const created = await tx.journalEntry.create({
+      data: { ...data, occurredOn: toDate(occurredOn), idempotencyKey: key, requestHash },
+    });
+    await tx.journalLine.createMany({ data: lines.map((l) => ({ ...l, entryId: created.id })) });
+    await after?.(created.id);
+    await this.audit.record(tx, 'transaction.post', 'JournalEntry', created.id, { type: data.type });
+    return created.id;
+  }
+
+  /** An opening position for an account created in the same transaction. */
+  async openWithin(tx: Tx, accountId: string, amount: string, key: string) {
+    const account = await this.account(tx, accountId);
+    const equity = await this.systemAccount(tx, 'Opening balance equity');
+    await this.write(tx, key, key, {
+      type: 'OPENING',
+      occurredOn: todayInKarachi(),
+      description: 'Opening balance',
+      lines: rules.adjustmentLines(account, equity, 'INCREASE', amount),
+    });
+  }
+
+  /** Newest first, for screens that gather related entries. */
+  async find(where: Prisma.JournalEntryWhereInput, take = 100) {
+    const entries = await this.db.journalEntry.findMany({
+      where, include: INCLUDE, take, orderBy: [{ occurredOn: 'desc' }, { postedAt: 'desc' }, { id: 'desc' }],
+    });
+    return entries.map(present);
   }
 
   private async linesFor(tx: Tx, input: CreateTransaction): Promise<rules.Line[]> {
@@ -217,11 +263,21 @@ export class LedgerService {
     }
   }
 
-  private async account(tx: Tx, id: string) {
+  async account(tx: Tx, id: string) {
     const account = await tx.ledgerAccount.findUnique({ where: { id } });
     if (!account || account.kind === 'SYSTEM') throw new BadRequestException('Unknown account or category');
     if (account.archivedAt) throw new BadRequestException(`"${account.name}" is archived`);
     return account;
+  }
+
+  /** A built-in income or expense category, created the first time it is needed. */
+  category(tx: Tx, type: 'INCOME' | 'EXPENSE', name: string) {
+    return tx.ledgerAccount.upsert({ where: { type_name: { type, name } }, create: { name, type, kind: 'CATEGORY' }, update: {} });
+  }
+
+  /** Makes concurrent actions on the same item wait for each other. */
+  async lock(tx: Tx, id: string) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
   }
 
   private systemAccount(tx: Tx, name: string) {
