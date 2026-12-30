@@ -7,6 +7,7 @@ import { createSecureJson } from '../src/lib/secure-json';
 import { buildPayload, emptyForm, formSchema } from '../src/features/transaction-form';
 import type { Entry, Reconciliation } from '../src/lib/types';
 import { adjustmentParams, explain, parseStatement, searchFrom } from '../src/features/reconcile';
+import { buildBody, keyFor, type FieldSpec } from '../src/features/action';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -188,5 +189,25 @@ describe('reconciliation help', () => {
     const history = [current, result({ asOf: '2026-11-30', status: 'MATCHED' })];
     expect(searchFrom(history, current)).toBe('2026-12-01');
     expect(searchFrom([current], current)).toBeUndefined();
+  });
+});
+
+describe('planning forms', () => {
+  const fields: FieldSpec[] = [
+    { name: 'amount', label: 'Amount', kind: 'money' },
+    { name: 'note', label: 'Note', kind: 'text', optional: true },
+    { name: 'isSalary', label: 'Salary', kind: 'switch' },
+  ];
+
+  it('builds a clean request and reports what is missing', () => {
+    expect(buildBody(fields, { amount: ' 1,500 ', note: '', isSalary: 'yes' })).toEqual({ body: { amount: '1500', isSalary: true } });
+    expect(buildBody(fields, {})).toEqual({ missing: 'Amount is required' });
+  });
+  it('reuses the key only for an identical retry', () => {
+    let n = 0;
+    const make = () => `key-${++n}`;
+    const first = keyFor(null, { amount: '1' }, make);
+    expect(keyFor(first, { amount: '1' }, make).key).toBe('key-1');
+    expect(keyFor(first, { amount: '2' }, make).key).toBe('key-2');
   });
 });

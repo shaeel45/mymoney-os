@@ -45,6 +45,12 @@ export default function RootLayout() {
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
           <Stack.Screen name="reconcile/[id]" options={{ title: 'Reconcile' }} />
           <Stack.Screen name="check" options={{ title: 'Check my books' }} />
+          <Stack.Screen name="budgets" options={{ title: 'Budgets' }} />
+          <Stack.Screen name="recurring" options={{ title: 'Bills and salary' }} />
+          <Stack.Screen name="create" options={{ title: 'New', presentation: 'modal' }} />
+          <Stack.Screen name="investment/[id]" options={{ title: 'Investment' }} />
+          <Stack.Screen name="committee/[id]" options={{ title: 'Committee' }} />
+          <Stack.Screen name="person/[id]" options={{ title: 'Person' }} />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="login" options={{ headerShown: false }} />

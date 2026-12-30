@@ -1,10 +1,10 @@
-# MyMoney OS (Milestones 1 to 3)
+# MyMoney OS (Milestones 1 to 4)
 
 Backend: NestJS 11, Prisma 7.10, PostgreSQL 17. App: Expo SDK 58, Android.
 
-## Updating from Milestone 2
+## Updating an existing install
 
-This version changes the database (one new table, `Reconciliation`).
+Works from any earlier milestone. `npm run migrate` applies whatever is missing.
 
 1. If backups are set up, take one **before** extracting the new zip (run the workflow by hand).
 2. Extract the zip over your folder, then `npm install` and `npm run build`.
@@ -13,7 +13,21 @@ This version changes the database (one new table, `Reconciliation`).
    screens and the backup fail with "permission denied".
 5. Restart the API, commit and push (so the nightly backup uses the new files), and rebuild the APK.
 
-Older backups can still be restored with the new `restore.sh`.
+Investment, receivable and payable accounts you already made appear in the new lists. Older backups can
+still be restored with the new `restore.sh`.
+
+## How planning items are treated
+
+- **Bills and salary:** nothing posts until you confirm it. Reversing the entry makes the date due again.
+- **Available to spend:** liquid money, minus bills, committee installments and dated debts due before
+  your next salary (or in the next 30 days), minus your reserve. Do not enter one debt both as a
+  recurring bill and with a due date, or it counts twice.
+- **Investments:** money put in is principal. Valuations change net worth on the home screen but are
+  never posted to the ledger, so monthly reports stay at cost. After a withdrawal, enter a new value.
+- **Committees:** assumes one share with fixed installments. Installments before your payout are owed to
+  you; after it, the rest are your debt. A payout below or above the total of all installments is
+  recorded as a fee or gain on the payout date. Use two committees if you hold two shares.
+- **People:** lending and borrowing are never income or expense. A gift is an ordinary expense.
 
 ## Checking your money (monthly)
 
@@ -99,6 +113,12 @@ reused only when retrying that same entry. Amounts are strings, e.g. `"1500.50"`
 | `GET /accounts/summary` | Assets, liabilities, net worth, liquid assets |
 | `GET /reports/monthly?month=YYYY-MM` | Savings, categories, net worth change, money in and out per account |
 | `GET /reports/net-worth?months=12` | Net worth at each month end |
+| `GET /reports/overview`; `PUT /settings/reserve` | Available to spend, obligations, market net worth |
+| `/budgets` | Monthly limits and copying them forward |
+| `/recurring`, `/recurring/:id/record` *, `/skip` | Bills, salary, regular transfers |
+| `/investments`, `/:id/contribute` *, `/redeem` *, `/income` *, `PUT /:id/valuations` | Investments |
+| `/committees`, `/:id/installments` *, `/:id/payout` * | Committees |
+| `/people`, `/people/:id/actions` * | Lending and borrowing |
 | `GET /reports/validation` | Checks that the books add up, plus warnings |
 | `GET`, `POST /reconciliations` | Compare a statement balance (`accountId`, `asOf`, `statementBalance`) |
 | `POST /accounts/:id/opening-balance` * | One active opening balance per account |
@@ -168,11 +188,13 @@ Do this drill monthly.
 
 - The app has not been run on a phone or emulator, and no APK has been built from it yet.
 - Not in the app yet: payment method, attachments, renaming categories, a date picker (dates are typed).
-- No "available to spend" figure; it needs upcoming bills and committees (Milestone 4).
 
 - No password change or reset.
 - Balances may go negative; "Check my books" warns about it.
-- Investments count at the amount put in; valuations arrive in Milestone 4.
+- Planning actions need a connection; only ordinary entries are queued offline.
+- No reminders yet (Milestone 6).
+- Bills, committees, investments and people cannot be deleted, and a bill's account or schedule cannot be
+  edited: pause it and add a new one.
 - No report export yet.
 - Login limits are per network address; configure the trusted proxy when hosting is chosen.
 - Expired sessions are not cleaned up.

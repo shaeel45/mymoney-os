@@ -6,6 +6,16 @@ SELECT 'entries ' || count(*) FROM "app"."JournalEntry";
 SELECT 'lines ' || count(*) FROM "app"."JournalLine";
 SELECT 'audit ' || count(*) FROM "app"."AuditLog";
 SELECT 'reconciliations ' || count(*) FROM "app"."Reconciliation";
+SELECT 'Setting ' || count(*) FROM "app"."Setting";
+SELECT 'Budget ' || count(*) FROM "app"."Budget";
+SELECT 'RecurringRule ' || count(*) FROM "app"."RecurringRule";
+SELECT 'Occurrence ' || count(*) FROM "app"."Occurrence";
+SELECT 'Investment ' || count(*) FROM "app"."Investment";
+SELECT 'Valuation ' || count(*) FROM "app"."Valuation";
+SELECT 'InvestmentEvent ' || count(*) FROM "app"."InvestmentEvent";
+SELECT 'Committee ' || count(*) FROM "app"."Committee";
+SELECT 'CommitteePayment ' || count(*) FROM "app"."CommitteePayment";
+SELECT 'Person ' || count(*) FROM "app"."Person";
 SELECT 'balance ' || "accountId" || ' ' || sum(CASE WHEN "side" = 'DEBIT' THEN "amount" ELSE -"amount" END)
   FROM "app"."JournalLine" GROUP BY "accountId" ORDER BY "accountId";
 SELECT 'broken_entries ' || count(*) FROM (

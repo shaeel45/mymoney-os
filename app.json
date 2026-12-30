@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "c2096d97-5015-4011-b79e-70530abfd2ad"
+      }
+    },
+    "android": {
+      "package": "com.shaeel45.mymoneyos"
+    }
+  }
+}

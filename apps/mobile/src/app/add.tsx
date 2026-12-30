@@ -33,7 +33,8 @@ export default function Add() {
   const type = watch('type');
   const from = watch('accountId');
   const categoryType = type === 'INCOME' ? 'INCOME' : 'EXPENSE';
-  const accounts = refs.filter((r) => r.type === 'ASSET' || r.type === 'LIABILITY');
+  // Committee money moves from the committee screen, which keeps the installments straight.
+  const accounts = refs.filter((r) => (r.type === 'ASSET' || r.type === 'LIABILITY') && r.kind !== 'COMMITTEE');
   // Income can only land in an asset account.
   const sources = type === 'INCOME' ? accounts.filter((a) => a.type === 'ASSET') : accounts;
   const categories = refs.filter((r) => r.type === categoryType);

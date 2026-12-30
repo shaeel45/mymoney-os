@@ -465,6 +465,245 @@ describe('accounting validation', () => {
   });
 });
 
+describe('financial management', () => {
+  // Its own money account, so figures do not depend on earlier tests.
+  let wallet = '';
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date());
+  const put = (path: string, body: object) => http().put(`/v1${path}`).auth(token, { type: 'bearer' }).send(body);
+  const body = async (path: string) => (await get(path).expect(200)).body;
+
+  beforeAll(async () => {
+    wallet = (await send('/accounts', { name: 'Plan wallet', kind: 'WALLET' }).expect(201)).body.id;
+    await send(`/accounts/${wallet}/opening-balance`, { amount: '500000', occurredOn: '2020-01-01' }).expect(201);
+  });
+
+  describe('budgets', () => {
+    it('compares limits with ledger spending and copies them forward', async () => {
+      await post({ type: 'EXPENSE', accountId: wallet, categoryId: ids.Transport, amount: '700', occurredOn: '2018-05-10', description: 'Fuel' });
+      await post({ type: 'REFUND', accountId: wallet, categoryId: ids.Transport, amount: '100', occurredOn: '2018-05-11', description: 'Refund' });
+      await put('/budgets', { categoryId: ids.Transport, month: '2018-05', limit: '500' }).expect(200);
+      expect(await body('/budgets?month=2018-05')).toMatchObject({ limit: '500.00', spent: '600.00', items: [{ remaining: '-100.00', over: true }] });
+      const june = (await send('/budgets/copy', { month: '2018-06' }).expect(201)).body;
+      expect(june.items).toEqual([expect.objectContaining({ limit: '500.00', spent: '0.00', over: false })]);
+      await http().delete(`/v1/budgets/${ids.Transport}/2018-06`).auth(token, { type: 'bearer' }).expect(204);
+      expect((await body('/budgets?month=2018-06')).items).toEqual([]);
+      await put('/budgets', { categoryId: ids.Salary, month: '2018-05', limit: '5' }).expect(400);
+    });
+  });
+
+  describe('recurring items and salary', () => {
+    let rule = '';
+    const find = async () => (await body('/recurring')).find((r: { id: string }) => r.id === rule);
+
+    beforeAll(async () => {
+      const list = (await send('/recurring', {
+        name: 'Rent', type: 'EXPENSE', amount: '20000', accountId: wallet, categoryId: ids.Bills, frequency: 'MONTHLY', startOn: '2020-01-31',
+      }).expect(201)).body;
+      rule = list.find((r: { name: string }) => r.name === 'Rent').id;
+    });
+
+    it('posts nothing by itself and records each due date once, in order', async () => {
+      expect(await find()).toMatchObject({ nextDueOn: '2020-01-31', overdue: true, history: [] });
+      const key = randomUUID();
+      const first = (await send(`/recurring/${rule}/record`, { dueOn: '2020-01-31' }, key).expect(201)).body;
+      expect((await send(`/recurring/${rule}/record`, { dueOn: '2020-01-31' }, key).expect(201)).body.id).toBe(first.id);
+      await send(`/recurring/${rule}/record`, { dueOn: '2020-01-31' }).expect(409);
+      await send(`/recurring/${rule}/record`, { dueOn: '2020-03-31' }).expect(409);
+      expect((await find()).nextDueOn).toBe('2020-02-29');
+      await send(`/recurring/${rule}/skip`, { dueOn: '2020-02-29' }).expect(204);
+      expect((await find()).nextDueOn).toBe('2020-03-31');
+    });
+
+    it('makes a date due again when its entry is reversed', async () => {
+      const entry = (await find()).history.find((h: { entryId: string | null }) => h.entryId);
+      await send(`/transactions/${entry.entryId}/reverse`, { reason: 'wrong' }).expect(201);
+      expect((await find()).nextDueOn).toBe('2020-01-31');
+      await send(`/recurring/${rule}/record`, { dueOn: '2020-01-31', amount: '21000' }).expect(201);
+      expect((await find()).nextDueOn).toBe('2020-03-31');
+    });
+
+    it('allows only one of two simultaneous records', async () => {
+      const results = await Promise.all([1, 2].map(() => send(`/recurring/${rule}/record`, { dueOn: '2020-03-31' })));
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+      await http().patch(`/v1/recurring/${rule}`).auth(token, { type: 'bearer' }).send({ active: false }).expect(200);
+    });
+
+    it('rejects impossible rules', async () => {
+      const base = { name: 'Bad', amount: '1', accountId: wallet, frequency: 'MONTHLY', startOn: today };
+      await send('/recurring', { ...base, type: 'EXPENSE' }).expect(400);
+      await send('/recurring', { ...base, type: 'TRANSFER', toAccountId: ids.Food }).expect(400);
+      await send('/recurring', { ...base, type: 'EXPENSE', categoryId: ids.Food, isSalary: true }).expect(400);
+    });
+  });
+
+  describe('investments', () => {
+    let id = '';
+    let account = '';
+    const view = () => body(`/investments/${id}`);
+
+    beforeAll(async () => {
+      const made = (await send('/investments', { name: 'Test certificate', category: 'Certificate', compliance: 'SHARIAH', maturityOn: '2030-01-01' }).expect(201)).body;
+      id = made.id;
+      account = made.accountId;
+    });
+
+    it('treats money invested as principal, not expense or profit', async () => {
+      const before = await netWorth();
+      await send(`/investments/${id}/contribute`, { accountId: wallet, amount: '100000', occurredOn: '2021-01-01' }).expect(201);
+      expect(await netWorth()).toBe(before);
+      expect(await view()).toMatchObject({ invested: '100000.00', bookValue: '100000.00', value: '100000.00', unrealized: '0.00', realized: '0.00' });
+    });
+
+    it('keeps unrealized change out of the ledger', async () => {
+      const before = await netWorth();
+      await put(`/investments/${id}/valuations`, { asOf: '2021-06-30', value: '112000' }).expect(200);
+      expect(await view()).toMatchObject({ value: '112000.00', unrealized: '12000.00', valuationStale: false });
+      expect(await netWorth()).toBe(before);
+      const overview = await body('/reports/overview');
+      expect(overview.unrealized).toBe('12000.00');
+      expect(Number(overview.netWorth) - Number(overview.netWorthAtCost)).toBe(12000);
+    });
+
+    it('books realized gain and loss against principal, and keeps interest apart from profit', async () => {
+      const gain = (await send(`/investments/${id}/redeem`, { accountId: wallet, proceeds: '44000', cost: '40000', occurredOn: '2021-07-01' }).expect(201)).body;
+      expect(await view()).toMatchObject({ withdrawn: '40000.00', bookValue: '60000.00', realized: '4000.00', valuationStale: true });
+      await send(`/investments/${id}/redeem`, { accountId: wallet, proceeds: '9000', cost: '10000', occurredOn: '2021-07-02' }).expect(201);
+      expect((await view()).realized).toBe('3000.00');
+      await send(`/investments/${id}/income`, { accountId: wallet, amount: '500', kind: 'PROFIT', occurredOn: '2021-07-03' }).expect(201);
+      await send(`/investments/${id}/income`, { accountId: wallet, amount: '70', kind: 'INTEREST', occurredOn: '2021-07-03' }).expect(201);
+      expect(await view()).toMatchObject({ profitReceived: '500.00', interestReceived: '70.00', realized: '3000.00', bookValue: '50000.00' });
+      await send(`/transactions/${gain.id}/reverse`, { reason: 'x' }).expect(201);
+      expect(await view()).toMatchObject({ realized: '-1000.00', bookValue: '90000.00' });
+      await send(`/investments/${id}/redeem`, { accountId: wallet, proceeds: '1', cost: '90000.01', occurredOn: '2021-08-01' }).expect(409);
+    });
+
+    it('adds accounts made the old way to the list', async () => {
+      const old = (await send('/accounts', { name: 'Old style fund', kind: 'INVESTMENT' }).expect(201)).body;
+      expect((await body('/investments')).map((i: { accountId: string }) => i.accountId)).toEqual(expect.arrayContaining([account, old.id]));
+    });
+  });
+
+  describe('committees', () => {
+    const make = async (name: string, extra: object = {}) =>
+      (await send('/committees', {
+        name, installmentAmount: '10000', totalInstallments: 5, frequency: 'MONTHLY', startOn: '2022-01-10', expectedPayout: '50000', ...extra,
+      }).expect(201)).body;
+    const pay = (id: string, number: number, key?: string) =>
+      send(`/committees/${id}/installments`, { number, accountId: wallet, occurredOn: '2022-02-01' }, key);
+    const receive = (id: string, amount: string) => send(`/committees/${id}/payout`, { accountId: wallet, amount, occurredOn: '2022-03-01' });
+    const view = (id: string) => body(`/committees/${id}`);
+
+    it('tracks contributions, an early payout and the debt that follows', async () => {
+      const { id } = await make('Office');
+      const before = await netWorth();
+      await pay(id, 1).expect(201);
+      await pay(id, 2).expect(201);
+      await pay(id, 2).expect(409);
+      expect(await view(id)).toMatchObject({ paidInstallments: 2, remainingInstallments: 3, owedToYou: '20000.00', youOwe: '0.00' });
+      await receive(id, '50000').expect(201);
+      expect(await view(id)).toMatchObject({ actualPayout: '50000.00', actualPayoutOn: '2022-03-01', owedToYou: '0.00', youOwe: '30000.00' });
+      expect(await netWorth()).toBe(before);
+      await receive(id, '50000').expect(409);
+      for (const n of [3, 4, 5]) await pay(id, n).expect(201);
+      expect(await view(id)).toMatchObject({ remainingInstallments: 0, owedToYou: '0.00', youOwe: '0.00', next: null });
+      expect(await netWorth()).toBe(before);
+    });
+
+    it('records a deduction as a fee and only reverses newest first', async () => {
+      const { id } = await make('Family');
+      const before = Number(await netWorth());
+      const first = (await pay(id, 1).expect(201)).body;
+      const payout = (await receive(id, '49000').expect(201)).body;
+      expect(Number(await netWorth())).toBe(before - 1000);
+      const later = (await pay(id, 2).expect(201)).body;
+      await send(`/transactions/${first.id}/reverse`, { reason: 'x' }).expect(409);
+      await send(`/transactions/${payout.id}/reverse`, { reason: 'x' }).expect(409);
+      await send(`/transactions/${later.id}/reverse`, { reason: 'x' }).expect(201);
+      await send(`/transactions/${payout.id}/reverse`, { reason: 'x' }).expect(201);
+      expect(await view(id)).toMatchObject({ payoutReceived: false, actualPayout: null, paidInstallments: 1, owedToYou: '10000.00', youOwe: '0.00' });
+    });
+
+    it('starts from a committee already running', async () => {
+      const running = await make('Running', { paidBefore: 3 });
+      expect(running).toMatchObject({ paidInstallments: 3, owedToYou: '30000.00', next: { number: 4, dueOn: '2022-04-10' } });
+      const taken = await make('Taken', { paidBefore: 1, payoutBefore: true });
+      expect(taken).toMatchObject({ payoutReceived: true, youOwe: '40000.00', owedToYou: '0.00' });
+      await receive(taken.id, '1').expect(409);
+    });
+
+    it('refuses a duplicate name without leaving anything behind', async () => {
+      const count = async () => Number((await owner.query('SELECT count(*) FROM app."LedgerAccount"')).rows[0].count);
+      const before = await count();
+      await send('/committees', { name: 'Office', installmentAmount: '1', totalInstallments: 1, frequency: 'WEEKLY', startOn: today, expectedPayout: '1' }).expect(409);
+      expect(await count()).toBe(before);
+    });
+  });
+
+  describe('people', () => {
+    let id = '';
+    const act = (action: string, amount: string, key?: string) =>
+      send(`/people/${id}/actions`, { action, accountId: wallet, amount, occurredOn: '2023-01-05' }, key);
+
+    beforeAll(async () => {
+      id = (await send('/people', { name: 'Sara' }).expect(201)).body.id;
+    });
+
+    it('keeps lending and borrowing out of income and expense', async () => {
+      const before = await netWorth();
+      await act('LEND', '3000').expect(201);
+      await act('BORROW', '1000').expect(201);
+      await act('RECEIVE_REPAYMENT', '1200').expect(201);
+      await act('REPAY', '1000').expect(201);
+      expect(await netWorth()).toBe(before);
+      expect(await body(`/people/${id}`)).toMatchObject({ owesYou: '1800.00', youOwe: '0.00' });
+      expect((await body(`/people/${id}`)).entries).toHaveLength(4);
+      await act('RECEIVE_REPAYMENT', '1800.01').expect(409);
+      await act('REPAY', '1').expect(409);
+    });
+
+    it('does not let two repayments overshoot', async () => {
+      const results = await Promise.all([1, 2].map(() => act('RECEIVE_REPAYMENT', '1800')));
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    });
+
+    it('also shows ordinary payments to the person', async () => {
+      await post({ type: 'EXPENSE', accountId: wallet, categoryId: ids.Food, amount: '50', counterparty: 'Sara', occurredOn: '2023-01-06', description: 'Gift' });
+      expect((await body(`/people/${id}`)).entries[0].description).toBe('Gift');
+    });
+  });
+
+  describe('available to spend', () => {
+    it('subtracts what is due before the next salary and the reserve', async () => {
+      const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+      const before = (await put('/settings/reserve', { amount: '0' }).expect(200)).body;
+      const base = { accountId: wallet, frequency: 'WEEKLY' };
+      await send('/recurring', { ...base, name: 'Pay', type: 'INCOME', categoryId: ids.Salary, amount: '90000', startOn: day(10), isSalary: true }).expect(201);
+      await send('/recurring', { ...base, name: 'Net', type: 'EXPENSE', categoryId: ids.Bills, amount: '3000', startOn: day(2) }).expect(201);
+      await send('/recurring', { ...base, name: 'Later', type: 'EXPENSE', categoryId: ids.Bills, amount: '999', startOn: day(10) }).expect(201);
+      await send('/recurring', { ...base, name: 'Shuffle', type: 'TRANSFER', toAccountId: ids.UBL, amount: '500', startOn: day(1) }).expect(201);
+      const after = (await put('/settings/reserve', { amount: '2500' }).expect(200)).body;
+      expect(after).toMatchObject({ until: day(10), untilSalary: true, reserve: '2500.00' });
+      // Weekly bill due on days 2 and 9; the day-10 bill belongs to the next pay period.
+      expect(after.obligations.filter((o: { label: string }) => o.label === 'Net').map((o: { dueOn: string }) => o.dueOn)).toEqual([day(2), day(9)]);
+      expect(after.obligations.some((o: { label: string }) => o.label === 'Later' || o.label === 'Shuffle')).toBe(false);
+      const expected = Number(after.liquid) - Number(after.obligationsTotal) - 2500;
+      expect(Number(after.availableToSpend)).toBeCloseTo(expected, 2);
+      expect(before.untilSalary).toBe(false);
+    });
+  });
+
+  it('leaves the books balanced', async () => {
+    expect((await body('/reports/validation')).ok).toBe(true);
+  });
+
+  it('protects planning links and the new routes', async () => {
+    await expect(owner.query('DELETE FROM app."CommitteePayment"')).rejects.toThrow('LEDGER_IMMUTABLE');
+    for (const path of ['/budgets?month=2018-05', '/recurring', '/investments', '/committees', '/people', '/reports/overview']) {
+      await http().get(`/v1${path}`).expect(401);
+    }
+  });
+});
+
 it('limits repeated login attempts', async () => {
   const statuses: number[] = [];
   for (let i = 0; i < 6; i++) {

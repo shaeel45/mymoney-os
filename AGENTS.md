@@ -3,7 +3,7 @@
 ## Scope and process
 - Private, single-user Android personal finance app. PKR, Asia/Karachi.
 - Work one milestone at a time and get the owner's approval before the next one.
-- Current state: Milestones 1 to 3 delivered (app not yet confirmed on a device). Milestone 4 not started.
+- Current state: Milestones 1 to 4 delivered (app not yet confirmed on a device). Milestone 5 (historical migration) not started.
 - Never invent balances or transactions, and never use fake production data.
 - Do not report tests as passing unless they were run.
 - No destructive database operation without explicit approval.
@@ -14,6 +14,11 @@
 - Money is a decimal string in the API and NUMERIC(18,2) in PostgreSQL. Never a JavaScript number.
 - Balances are summed from journal lines, never stored.
 - Database triggers enforce these rules; keep them when changing the schema.
+
+## Planning modules
+- Whether something is paid is derived from its ledger entry not being reversed; never store a paid flag.
+- Unrealized gain or loss is never posted to the ledger.
+- Check outstanding amounts inside the posting transaction, after taking the lock.
 
 ## Data and security
 - Supabase is only a PostgreSQL host: no supabase-js, Supabase Auth, Storage or Edge Functions.

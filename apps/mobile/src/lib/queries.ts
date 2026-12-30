@@ -54,3 +54,6 @@ export function useRefs(): AccountRef[] {
 
   return cached;
 }
+
+/** Any read endpoint. Every change invalidates all queries, so screens stay current. */
+export const useGet = <T>(path: string) => useQuery({ queryKey: ['get', path], queryFn: () => api<T>('GET', path) });

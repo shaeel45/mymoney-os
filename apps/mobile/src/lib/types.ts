@@ -34,3 +34,33 @@ export interface Reconciliation {
 }
 
 export interface Validation { ok: boolean; checks: { id: string; label: string; ok: boolean; detail: string }[]; warnings: string[] }
+
+export interface Overview {
+  until: string; untilSalary: boolean; liquid: string; reserve: string; obligationsTotal: string; availableToSpend: string;
+  netWorth: string; netWorthAtCost: string; unrealized: string;
+  obligations: { kind: string; label: string; dueOn: string; amount: string }[];
+}
+export interface BudgetMonth {
+  limit: string; spent: string; remaining: string;
+  items: { categoryId: string; name: string; limit: string; spent: string; remaining: string; over: boolean }[];
+}
+export interface Recurring {
+  id: string; name: string; type: string; amount: string; isSalary: boolean; frequency: string;
+  active: boolean; nextDueOn: string; overdue: boolean; history: { dueOn: string; entryId: string | null }[];
+}
+export interface Investment {
+  id: string; name: string; category: string; compliance: 'SHARIAH' | 'CONVENTIONAL' | 'UNSPECIFIED'; maturityOn: string | null;
+  invested: string; withdrawn: string; bookValue: string; value: string; unrealized: string; realized: string;
+  profitReceived: string; interestReceived: string; valuedOn: string | null; valuationStale: boolean;
+}
+export interface Committee {
+  id: string; name: string; installmentAmount: string; totalInstallments: number; paidInstallments: number;
+  remainingInstallments: number; expectedPayoutOn: string | null; expectedPayout: string;
+  actualPayoutOn: string | null; actualPayout: string | null; payoutReceived: boolean;
+  contributed: string; owedToYou: string; youOwe: string;
+  next: { number: number; dueOn: string } | null;
+  schedule: { number: number; dueOn: string; paid: boolean; paidOn: string | null }[];
+}
+export interface Person {
+  id: string; name: string; owesYou: string; youOwe: string; lentDueOn: string | null; borrowedDueOn: string | null;
+}

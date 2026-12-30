@@ -61,6 +61,14 @@ export class AccountsService {
       const account = await tx.ledgerAccount.create({
         data: { name: input.name, kind: input.kind, type, isLiquid: input.isLiquid ?? liquidByDefault },
       });
+      // Accounts of these kinds also appear in the investment list or the people ledger.
+      if (input.kind === 'INVESTMENT') await tx.investment.create({ data: { accountId: account.id } });
+      if (input.kind === 'RECEIVABLE' || input.kind === 'PAYABLE') {
+        const field = input.kind === 'RECEIVABLE' ? 'receivableAccountId' : 'payableAccountId';
+        const person = await tx.person.findUnique({ where: { name: input.name } });
+        if (!person) await tx.person.create({ data: { name: input.name, [field]: account.id } });
+        else if (!person[field]) await tx.person.update({ where: { id: person.id }, data: { [field]: account.id } });
+      }
       await this.audit.record(tx, 'account.create', 'LedgerAccount', account.id);
       return account;
     });

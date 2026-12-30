@@ -2,8 +2,12 @@ import { router } from 'expo-router';
 import { usePending } from '../../lib/client';
 import { currentMonth, monthLabel } from '../../lib/dates';
 import { sum } from '../../lib/money';
-import { useAccounts, useEntries, useMonthReport, useSummary } from '../../lib/queries';
-import { Body, Card, Money, Row, Screen, Status, Title } from '../../ui/components';
+import { useAccounts, useEntries, useGet, useMonthReport, useSummary } from '../../lib/queries';
+import type { Overview, Recurring } from '../../lib/types';
+import { dayLabel } from '../../lib/dates';
+import { ActionForm } from '../../ui/action-form';
+import { api } from '../../lib/client';
+import { Body, Button, Card, Money, Row, Screen, Status, Title } from '../../ui/components';
 import { EntryRow } from '../../ui/entry-row';
 
 export default function Home() {
@@ -13,7 +17,10 @@ export default function Home() {
   const report = useMonthReport(month);
   const entries = useEntries();
   const pending = usePending((s) => s.items);
-  const queries = [summary, accounts, report, entries];
+  const overview = useGet<Overview>('/reports/overview');
+  const recurring = useGet<Recurring[]>('/recurring');
+  const queries = [summary, accounts, report, entries, overview, recurring];
+  const overdue = recurring.data?.filter((r) => r.overdue).length ?? 0;
   const reload = () => queries.forEach((q) => void q.refetch());
   const error = queries.find((q) => q.error)?.error;
 
@@ -33,11 +40,28 @@ export default function Home() {
         </Card>
       )}
       <Status loading={queries.some((q) => q.isLoading)} error={error} onRetry={reload} />
+      {overview.data && (
+        <Card>
+          <Body muted>Available to spend</Body>
+          <Money value={overview.data.availableToSpend} size={32} tone={overview.data.availableToSpend.startsWith('-') ? 'bad' : 'good'} />
+          <Body muted>{`Until ${overview.data.untilSalary ? 'your salary on ' : ''}${dayLabel(overview.data.until)}`}</Body>
+          <Row label="Liquid money" right={<Money value={overview.data.liquid} />} />
+          <Row label="Minus due before then" right={<Money value={overview.data.obligationsTotal} />} />
+          <Row label="Minus your reserve" right={<Money value={overview.data.reserve} />} />
+          {overview.data.obligations.slice(0, 6).map((o) => (
+            <Row key={`${o.label}-${o.dueOn}`} label={o.label} detail={dayLabel(o.dueOn)} right={<Money value={o.amount} size={14} />} />
+          ))}
+        </Card>
+      )}
+      <Button title={overdue ? `Bills and salary (${overdue} overdue)` : 'Bills and salary'} kind="secondary" onPress={() => router.push('/recurring')} />
+      <Button title="Budgets" kind="secondary" onPress={() => router.push('/budgets')} />
       {summary.data && (
         <Card>
           <Body muted>Net worth</Body>
-          <Money value={summary.data.netWorth} size={32} />
-          <Row label="Liquid money" right={<Money value={summary.data.liquidAssets} />} />
+          <Money value={overview.data?.netWorth ?? summary.data.netWorth} size={28} />
+          {overview.data && overview.data.unrealized !== '0.00' && (
+            <Row label="Of which unrealized gain or loss" right={<Money value={overview.data.unrealized} />} />
+          )}
           <Row label="Owed to you" right={<Money value={receivable} />} />
           <Row label="You owe" right={<Money value={summary.data.totalLiabilities} />} />
         </Card>
@@ -60,6 +84,16 @@ export default function Home() {
             <Row key={a.id} label={a.name} right={<Money value={a.balance} />} onPress={() => router.push({ pathname: '/account/[id]', params: { id: a.id } })} />
           ))}
         </Card>
+      )}
+      {overview.data && (
+        <ActionForm
+          key={overview.data.reserve}
+          title="Money to keep aside"
+          button="Save reserve"
+          initial={{ amount: overview.data.reserve === '0.00' ? '' : overview.data.reserve }}
+          fields={[{ name: 'amount', label: 'Never count this as spendable (Rs)', kind: 'money' }]}
+          submit={(body) => api('PUT', '/settings/reserve', { body })}
+        />
       )}
       <Card>
         <Title>Recent</Title>
