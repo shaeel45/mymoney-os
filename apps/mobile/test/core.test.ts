@@ -8,6 +8,7 @@ import { buildPayload, emptyForm, formSchema } from '../src/features/transaction
 import type { Entry, Reconciliation } from '../src/lib/types';
 import { adjustmentParams, explain, parseStatement, searchFrom } from '../src/features/reconcile';
 import { buildBody, keyFor, type FieldSpec } from '../src/features/action';
+import { columnOptions, saveAll, withAmountMode } from '../src/features/import';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -209,5 +210,26 @@ describe('planning forms', () => {
     const first = keyFor(null, { amount: '1' }, make);
     expect(keyFor(first, { amount: '1' }, make).key).toBe('key-1');
     expect(keyFor(first, { amount: '2' }, make).key).toBe('key-2');
+  });
+});
+
+describe('statement import helpers', () => {
+  const mapping = { headerRow: 0, date: 0, description: [1], amount: 2, dateOrder: 'DMY' as const, invertSign: false };
+
+  it('keeps exactly one way of reading amounts', () => {
+    const two = withAmountMode(mapping, 'two');
+    expect([two.amount, two.debit, two.credit]).toEqual([undefined, 2, 3]);
+    expect(withAmountMode(two, 'one')).toMatchObject({ amount: 2 });
+    expect(withAmountMode(two, 'one').debit).toBeUndefined();
+    expect(columnOptions(mapping, [['Date', '']]).map((c) => c.label)).toEqual(['Date', 'Column 2']);
+  });
+  it('saves in steps until done, and stops when nothing moves', async () => {
+    const steps = [{ posted: 20, linked: 0, failed: [], remaining: 5 }, { posted: 3, linked: 1, failed: [{ line: 9, reason: 'x' }], remaining: 0 }];
+    const seen: number[] = [];
+    await expect(saveAll(async () => steps.shift()!, (done) => seen.push(done))).resolves.toMatchObject({ done: 24, remaining: 0 });
+    expect(seen).toEqual([20, 24]);
+    let calls = 0;
+    await saveAll(async () => { calls++; return { posted: 0, linked: 0, failed: [], remaining: 7 }; }, () => {});
+    expect(calls).toBe(1);
   });
 });

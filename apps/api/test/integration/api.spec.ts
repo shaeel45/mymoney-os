@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from 'pg';
 import request from 'supertest';
 
@@ -701,6 +703,153 @@ describe('financial management', () => {
     for (const path of ['/budgets?month=2018-05', '/recurring', '/investments', '/committees', '/people', '/reports/overview']) {
       await http().get(`/v1${path}`).expect(401);
     }
+  });
+});
+
+describe('statement imports', () => {
+  let bank = '';
+  const csv = (lines: string[]) => Buffer.from(['Date,Description,Amount,Balance', ...lines].join('\n'));
+  const FIRST = [
+    '01/02/2017,Salary February,50000,60000',
+    '03/02/2017,ATM cash withdrawal,-2000,58000',
+    '04/02/2017,Tea stall,-50,57950',
+    '04/02/2017,Tea stall,-50,57900',
+    '05/02/2017,SMS charges,-100,57800',
+  ];
+  const upload = async (content: Buffer, account = bank, fileName = 's.csv') =>
+    (await send('/imports', { accountId: account, fileName, contentBase64: content.toString('base64') }).expect(201)).body;
+  const map = async (up: { id: string; mapping: object }) =>
+    (await http().put(`/v1/imports/${up.id}/mapping`).auth(token, { type: 'bearer' }).send(up.mapping).expect(200)).body;
+  const open = async (content: Buffer, account = bank) => map(await upload(content, account));
+  const assign = async (id: string, input: object, status = 200) =>
+    (await http().patch(`/v1/imports/${id}/rows`).auth(token, { type: 'bearer' }).send(input).expect(status)).body;
+  const act = async (id: string, what: 'confirm' | 'undo') =>
+    (await http().post(`/v1/imports/${id}/${what}`).auth(token, { type: 'bearer' }).expect(200)).body;
+  const fill = async (id: string) => {
+    await assign(id, { scope: 'ALL_UNASSIGNED_IN', categoryId: ids['Other income'] });
+    await assign(id, { scope: 'ALL_UNASSIGNED_OUT', categoryId: ids.Food });
+  };
+  const count = async () => Number((await owner.query('SELECT count(*) FROM app."JournalEntry"')).rows[0].count);
+  const newAccount = async (name: string) => (await send('/accounts', { name, kind: 'BANK' }).expect(201)).body.id as string;
+
+  beforeAll(async () => {
+    bank = await newAccount('Import bank');
+  });
+
+  let firstBatch = '';
+  it('previews with suggestions and posts nothing', async () => {
+    const before = await count();
+    const preview = await open(csv(FIRST));
+    firstBatch = preview.id;
+    expect(await count()).toBe(before);
+    expect(preview.summary).toMatchObject({ total: 5, toImport: 5, needCategory: 2, duplicates: 0 });
+    expect(preview.rows[1]).toMatchObject({ note: 'Looks like a cash withdrawal', otherAccountId: ids['Cash in Hand'] });
+    expect(preview.rows[4].categoryId).toBe(ids['Bank charges']);
+    expect(preview.suggestedOpening).toEqual({ asOf: '2017-01-31', amount: '10000.00' });
+    expect(preview.statementClosing).toEqual({ asOf: '2017-02-05', amount: '57800.00' });
+    await http().post(`/v1/imports/${firstBatch}/confirm`).auth(token, { type: 'bearer' }).expect(409);
+  });
+
+  it('imports after confirmation and agrees with the statement balance', async () => {
+    await send(`/accounts/${bank}/opening-balance`, { amount: '10000', occurredOn: '2017-01-31' }).expect(201);
+    const cash = await balance('Cash in Hand');
+    await fill(firstBatch);
+    expect(await act(firstBatch, 'confirm')).toMatchObject({ posted: 5, remaining: 0, failed: [] });
+    expect(await balance('Import bank')).toBe('57800.00');
+    expect(Number(await balance('Cash in Hand'))).toBe(Number(cash) + 2000);
+  });
+
+  it('6. does not duplicate records when the same statement is imported again', async () => {
+    const before = await count();
+    const again = await open(csv(FIRST));
+    expect(again.summary).toMatchObject({ duplicates: 5, toImport: 0, skipped: 5 });
+    expect(await act(again.id, 'confirm')).toMatchObject({ posted: 0, remaining: 0 });
+    await assign(again.id, { scope: 'ONE', rowId: again.rows[0].id, decision: 'IMPORT', categoryId: ids.Salary });
+    expect(await act(again.id, 'confirm')).toMatchObject({ posted: 0, failed: [{ reason: 'Already imported' }] });
+    expect(await count()).toBe(before);
+    expect(await balance('Import bank')).toBe('57800.00');
+  });
+
+  it('adds only the new lines of an overlapping statement, remembering categories', async () => {
+    const next = await open(csv([...FIRST.slice(2), '01/03/2017,Salary February,50000,107800']));
+    expect(next.summary).toMatchObject({ duplicates: 3, toImport: 1, needCategory: 0 });
+    expect(next.rows[3]).toMatchObject({ note: 'Same as last time', categoryId: ids.Salary });
+    expect(await act(next.id, 'confirm')).toMatchObject({ posted: 1 });
+  });
+
+  it('links a payment already entered by hand instead of adding it twice', async () => {
+    const manual = await post({ type: 'EXPENSE', accountId: bank, categoryId: ids.Bills, amount: '700', occurredOn: '2017-03-10', description: 'Electricity' });
+    const preview = await open(csv(['11/03/2017,K-ELECTRIC BILL,-700,107100']));
+    expect(preview.rows[0]).toMatchObject({ status: 'MATCH', decision: 'LINK', matchEntryId: manual.id });
+    const before = await count();
+    expect(await act(preview.id, 'confirm')).toMatchObject({ linked: 1, posted: 0 });
+    expect(await count()).toBe(before);
+    await expect(owner.query('UPDATE app."ImportRow" SET "note" = \'x\' WHERE "entryId" IS NOT NULL')).rejects.toThrow('LEDGER_IMMUTABLE');
+    await expect(owner.query('DELETE FROM app."ImportRow" WHERE "entryId" IS NOT NULL')).rejects.toThrow('LEDGER_IMMUTABLE');
+    await http().delete(`/v1/imports/${preview.id}`).auth(token, { type: 'bearer' }).expect(409);
+  });
+
+  it('excludes lines the opening balance already contains, and refuses a double-counting opening', async () => {
+    const preview = await open(csv(['30/01/2017,Old payment,-10,0', '15/03/2017,New payment,-10,0']));
+    expect(preview.openingDate).toBe('2017-01-31');
+    expect(preview.rows.map((r: { status: string }) => r.status)).toEqual(['BEFORE_CUTOFF', 'NEW']);
+    await assign(preview.id, { scope: 'ONE', rowId: preview.rows[0].id, decision: 'IMPORT' }, 400);
+    await http().delete(`/v1/imports/${preview.id}`).auth(token, { type: 'bearer' }).expect(204);
+
+    const other = await newAccount('Late opening');
+    await post({ type: 'INCOME', accountId: other, categoryId: ids.Salary, amount: '5', occurredOn: '2017-01-05', description: 'x' });
+    await send(`/accounts/${other}/opening-balance`, { amount: '1', occurredOn: '2017-01-31' }).expect(409);
+    await send(`/accounts/${other}/opening-balance`, { amount: '1', occurredOn: '2017-01-01' }).expect(201);
+  });
+
+  it('cannot post the same file twice through two previews at once', async () => {
+    const account = await newAccount('Race bank');
+    const file = csv(['01/04/2017,One,-1,0', '02/04/2017,Two,-2,0']);
+    const [a, b] = [await open(file, account), await open(file, account)];
+    await fill(a.id);
+    await fill(b.id);
+    const before = await count();
+    const [x, y] = await Promise.all([act(a.id, 'confirm'), act(b.id, 'confirm')]);
+    expect(x.posted + y.posted).toBe(2);
+    expect(await count()).toBe(before + 2);
+  });
+
+  it('saves a long statement in several steps and can undo it', async () => {
+    const account = await newAccount('Long bank');
+    const file = csv(Array.from({ length: 45 }, (_, i) => `${String((i % 28) + 1).padStart(2, '0')}/05/2017,Item ${i},-1,0`));
+    const preview = await open(file, account);
+    await fill(preview.id);
+    expect(await act(preview.id, 'confirm')).toMatchObject({ posted: 20, remaining: 25 });
+    expect(await act(preview.id, 'confirm')).toMatchObject({ posted: 20, remaining: 5 });
+    expect(await act(preview.id, 'confirm')).toMatchObject({ posted: 5, remaining: 0 });
+    expect(await balance('Long bank')).toBe('-45.00');
+    expect(await act(preview.id, 'undo')).toMatchObject({ reversed: 20, remaining: 25 });
+    await act(preview.id, 'undo');
+    expect(await act(preview.id, 'undo')).toMatchObject({ reversed: 5, remaining: 0 });
+    expect(await balance('Long bank')).toBe('0.00');
+    expect((await open(file, account)).summary).toMatchObject({ duplicates: 0, toImport: 45 });
+  });
+
+  it('accepts Excel and PDF files, and a large upload', async () => {
+    const account = await newAccount('File bank');
+    const { samplePdf } = await import('../fixtures/pdf');
+    const pdf = await map(await upload(samplePdf(), account, 's.pdf'));
+    expect(pdf.rows.map((r: { amount: string }) => r.amount)).toEqual(['50000.00', '-2000.00', '-25.50']);
+    const xlsx = await map(await upload(readFileSync(join(__dirname, '../fixtures/statement.xlsx')), account, 's.xlsx'));
+    expect(xlsx.rows.map((r: { amount: string }) => r.amount)).toEqual(['50000.00', '-2000.10']);
+    const big = csv(Array.from({ length: 2900 }, (_, i) => `01/06/2017,${'long description '.repeat(4)}${i},-1,0`));
+    expect(big.length).toBeGreaterThan(200_000);
+    expect((await upload(big, account)).rowCount).toBe(2901);
+  });
+
+  it('refuses bad requests', async () => {
+    await send('/imports', { accountId: ids.Food, fileName: 'x.csv', contentBase64: 'QSxC' }).expect(400);
+    const up = await upload(csv(FIRST));
+    await http().put(`/v1/imports/${up.id}/mapping`).auth(token, { type: 'bearer' }).send({ ...up.mapping, date: 40 }).expect(400);
+    await http().put(`/v1/imports/${up.id}/mapping`).auth(token, { type: 'bearer' }).send({ ...up.mapping, debit: 1, credit: 2 }).expect(400);
+    await http().get('/v1/imports').expect(401);
+    expect((await get('/imports').expect(200)).body.length).toBeGreaterThan(3);
+    expect((await get('/reports/validation').expect(200)).body.ok).toBe(true);
   });
 });
 

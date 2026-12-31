@@ -245,6 +245,19 @@ export class ReportsService {
       }
     }
     if (future.count) warnings.push(`${future.count} entries are dated in the future.`);
+    const beforeOpening = await this.db.$queryRaw<{ name: string; count: number }[]>`
+      SELECT a."name", count(DISTINCT e."id")::int AS "count"
+      FROM "app"."JournalEntry" o
+      JOIN "app"."JournalLine" ol ON ol."entryId" = o."id"
+      JOIN "app"."LedgerAccount" a ON a."id" = ol."accountId" AND a."type" IN ('ASSET', 'LIABILITY')
+      JOIN "app"."JournalLine" l ON l."accountId" = a."id"
+      JOIN "app"."JournalEntry" e ON e."id" = l."entryId"
+      WHERE o."type" = 'OPENING' AND e."type" NOT IN ('OPENING', 'REVERSAL') AND e."occurredOn" <= o."occurredOn"
+        AND NOT EXISTS (SELECT 1 FROM "app"."JournalEntry" r WHERE r."reversalOfId" IN (o."id", e."id"))
+      GROUP BY a."name"`;
+    for (const b of beforeOpening) {
+      warnings.push(`${b.name} has ${b.count} entries dated on or before its opening balance. They may be counted twice.`);
+    }
     const latest = new Map((await this.reconciliations(null, true)).map((r) => [r.accountId, r]));
     for (const a of balances) {
       if (!a.isLiquid || a.archived) continue;

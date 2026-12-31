@@ -46,6 +46,9 @@ export default function AccountDetail() {
           {!account.archived && (
             <Button title="Add entry here" onPress={() => router.push({ pathname: '/add', params: { accountId: id } })} />
           )}
+          {account.type === 'ASSET' && !account.archived && (
+            <Button title="Import a statement" kind="secondary" onPress={() => router.push({ pathname: '/imports', params: { accountId: id } })} />
+          )}
           <Button title="Check against a statement" kind="secondary" onPress={() => router.push({ pathname: '/reconcile/[id]', params: { id } })} />
         </Card>
       )}

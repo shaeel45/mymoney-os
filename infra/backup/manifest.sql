@@ -16,6 +16,8 @@ SELECT 'InvestmentEvent ' || count(*) FROM "app"."InvestmentEvent";
 SELECT 'Committee ' || count(*) FROM "app"."Committee";
 SELECT 'CommitteePayment ' || count(*) FROM "app"."CommitteePayment";
 SELECT 'Person ' || count(*) FROM "app"."Person";
+SELECT 'ImportBatch ' || count(*) FROM "app"."ImportBatch";
+SELECT 'ImportRow ' || count(*) FROM "app"."ImportRow";
 SELECT 'balance ' || "accountId" || ' ' || sum(CASE WHEN "side" = 'DEBIT' THEN "amount" ELSE -"amount" END)
   FROM "app"."JournalLine" GROUP BY "accountId" ORDER BY "accountId";
 SELECT 'broken_entries ' || count(*) FROM (

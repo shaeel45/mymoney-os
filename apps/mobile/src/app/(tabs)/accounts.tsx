@@ -18,6 +18,7 @@ export default function Accounts() {
       {accounts.data && GROUPS.map((g) => (
         <AccountGroup key={g.title} title={g.title} accounts={accounts.data.filter((a) => g.kinds.includes(a.kind))} />
       ))}
+      <Button title="Import a statement" onPress={() => router.push('/imports')} />
       <Button title="New account" kind="secondary" onPress={() => router.push('/new-account')} />
     </Screen>
   );

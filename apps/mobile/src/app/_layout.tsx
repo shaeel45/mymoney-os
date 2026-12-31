@@ -46,6 +46,8 @@ export default function RootLayout() {
           <Stack.Screen name="reconcile/[id]" options={{ title: 'Reconcile' }} />
           <Stack.Screen name="check" options={{ title: 'Check my books' }} />
           <Stack.Screen name="budgets" options={{ title: 'Budgets' }} />
+          <Stack.Screen name="imports" options={{ title: 'Import statement' }} />
+          <Stack.Screen name="import/[id]" options={{ title: 'Review import' }} />
           <Stack.Screen name="recurring" options={{ title: 'Bills and salary' }} />
           <Stack.Screen name="create" options={{ title: 'New', presentation: 'modal' }} />
           <Stack.Screen name="investment/[id]" options={{ title: 'Investment' }} />

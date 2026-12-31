@@ -3,7 +3,7 @@
 ## Scope and process
 - Private, single-user Android personal finance app. PKR, Asia/Karachi.
 - Work one milestone at a time and get the owner's approval before the next one.
-- Current state: Milestones 1 to 4 delivered (app not yet confirmed on a device). Milestone 5 (historical migration) not started.
+- Current state: Milestones 1 to 5 delivered (app not yet confirmed on a device). Milestone 6 (automation) not started.
 - Never invent balances or transactions, and never use fake production data.
 - Do not report tests as passing unless they were run.
 - No destructive database operation without explicit approval.
@@ -19,6 +19,12 @@
 - Whether something is paid is derived from its ledger entry not being reversed; never store a paid flag.
 - Unrealized gain or loss is never posted to the ledger.
 - Check outstanding amounts inside the posting transaction, after taking the lock.
+
+## Imports
+- Nothing posts without the owner's confirmation.
+- Duplicate and cut-off checks are repeated under a lock when posting.
+- Do not log file contents or PDF passwords, and do not keep uploaded files.
+- Add a parser test for each new bank layout, using data with private details removed.
 
 ## Data and security
 - Supabase is only a PostgreSQL host: no supabase-js, Supabase Auth, Storage or Edge Functions.

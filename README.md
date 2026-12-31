@@ -1,4 +1,4 @@
-# MyMoney OS (Milestones 1 to 4)
+# MyMoney OS (Milestones 1 to 5)
 
 Backend: NestJS 11, Prisma 7.10, PostgreSQL 17. App: Expo SDK 58, Android.
 
@@ -13,7 +13,8 @@ Works from any earlier milestone. `npm run migrate` applies whatever is missing.
    screens and the backup fail with "permission denied".
 5. Restart the API, commit and push (so the nightly backup uses the new files), and rebuild the APK.
 
-Investment, receivable and payable accounts you already made appear in the new lists. Older backups can
+This version adds native file picking, so the app must be rebuilt. Investment, receivable and payable
+accounts you already made appear in the new lists. Older backups can
 still be restored with the new `restore.sh`.
 
 ## How planning items are treated
@@ -28,6 +29,23 @@ still be restored with the new `restore.sh`.
   you; after it, the rest are your debt. A payout below or above the total of all installments is
   recorded as a fee or gain on the payout date. Use two committees if you hold two shares.
 - **People:** lending and borrowing are never income or expense. A gift is an ordinary expense.
+
+## Importing old statements
+
+In the app: **Accounts**, then **Import a statement**. CSV, `.xlsx` and text PDFs work; scanned PDFs and old
+`.xls` files do not. Try one short statement first, and take a backup before a large import.
+
+1. Choose the account and file. Check which columns are the date, description and amounts.
+2. Set the opening balance: the balance at the end of the day before your first imported line. The app
+   suggests it when the file has a running balance. Lines on or before that day are never imported.
+3. Review. Choose categories; nothing is saved until you press **Save**.
+4. For money moved between your own accounts, choose the other account instead of a category. When you
+   import the other account's statement, that line then shows as already entered.
+5. Press **Compare with statement balance**.
+
+Importing the same or an overlapping statement again skips lines already saved. **Undo this import**
+reverses what it posted. A line you typed by hand within two days, with the same amount, is offered as a
+match; check these, because two real payments can look alike.
 
 ## Checking your money (monthly)
 
@@ -119,6 +137,7 @@ reused only when retrying that same entry. Amounts are strings, e.g. `"1500.50"`
 | `/investments`, `/:id/contribute` *, `/redeem` *, `/income` *, `PUT /:id/valuations` | Investments |
 | `/committees`, `/:id/installments` *, `/:id/payout` * | Committees |
 | `/people`, `/people/:id/actions` * | Lending and borrowing |
+| `/imports`, `PUT /:id/mapping`, `PATCH /:id/rows`, `/:id/confirm`, `/:id/undo` | Statement imports |
 | `GET /reports/validation` | Checks that the books add up, plus warnings |
 | `GET`, `POST /reconciliations` | Compare a statement balance (`accountId`, `asOf`, `statementBalance`) |
 | `POST /accounts/:id/opening-balance` * | One active opening balance per account |
@@ -178,6 +197,10 @@ infra/backup/restore.sh mymoney-<date>.tar.age mymoney.key postgresql://postgres
 Do this drill monthly.
 
 ## Not yet verified
+
+- Imports with real UBL, Habib Metro or EasyPaisa statements. PDF reading in particular was tested only
+  with simple generated files.
+- Picking a file on a phone.
 
 - `prisma migrate deploy` itself: the engine could not be downloaded where this was built. The SQL was
   applied to PostgreSQL 17 directly.

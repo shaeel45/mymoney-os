@@ -90,6 +90,19 @@ export class LedgerService {
         where: { type: 'OPENING', reversedBy: { is: null }, lines: { some: { accountId } } },
       });
       if (existing) throw new ConflictException('This account already has an opening balance. Reverse it first.');
+      const covered = await tx.journalEntry.count({
+        where: {
+          occurredOn: { lte: toDate(input.occurredOn) },
+          type: { not: 'REVERSAL' },
+          reversedBy: { is: null },
+          lines: { some: { accountId } },
+        },
+      });
+      if (covered) {
+        throw new ConflictException(
+          `This account already has ${covered} entries on or before ${input.occurredOn}; an opening balance for that date would count them twice.`,
+        );
+      }
       const equity = await this.systemAccount(tx, 'Opening balance equity');
       return {
         type: 'OPENING',
