@@ -9,6 +9,7 @@ import { syncCaptured } from '../lib/capture';
 import { scheduleReminders } from '../lib/reminders';
 import { LockGate } from '../ui/lock';
 import { colors } from '../ui/theme';
+import { ToastHost } from '../ui/toast';
 
 export default function RootLayout() {
   const { ready, tokens, load } = useSession();
@@ -35,7 +36,11 @@ export default function RootLayout() {
         screenOptions={{
           headerStyle: { backgroundColor: colors.bg },
           headerTintColor: colors.text,
+          headerTitleStyle: { fontSize: 17, fontWeight: '700' },
+          headerShadowVisible: false,
+          headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: colors.bg },
+          animation: 'slide_from_right',
         }}
       >
         <Stack.Protected guard={signedIn}>
@@ -63,6 +68,7 @@ export default function RootLayout() {
           <Stack.Screen name="login" options={{ headerShown: false }} />
         </Stack.Protected>
       </Stack>
+      <ToastHost />
       <LockGate />
     </QueryClientProvider>
   );

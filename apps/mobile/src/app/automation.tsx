@@ -1,12 +1,14 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, AppState, Switch } from 'react-native';
+import { AppState, Switch } from 'react-native';
 import MoneyCapture from '../../modules/money-capture';
 import { moneyAccounts } from '../features/options';
 import { useRefs } from '../lib/queries';
 import { setReminders } from '../lib/reminders';
 import { secureJson } from '../lib/session';
-import { Body, Button, Card, Chips, Row, Screen, Title } from '../ui/components';
+import { Body, Button, Caption, Card, Chips, IconBadge, Pill, Row, Screen, SectionHeader } from '../ui/components';
+import { colors } from '../ui/theme';
+import { toast } from '../ui/toast';
 
 export default function Automation() {
   const refs = useRefs();
@@ -38,6 +40,9 @@ export default function Automation() {
     const next = on ? [...allowed, app] : allowed.filter((a) => a !== app);
     MoneyCapture?.setAllowedApps(next);
     setAllowed(next);
+    const label = apps.find((a) => a.app === app)?.label ?? app;
+    if (on) toast.info(`${label} added`, 'Only messages that mention money wait for your review.');
+    else toast.info(`${label} removed`, 'Its notifications are ignored again.');
   };
 
   const setAccount = (app: string, accountId: string) => {
@@ -46,18 +51,37 @@ export default function Automation() {
     void secureJson.set('captureAccounts', next);
   };
 
+  const changeReminders = (v: boolean) => {
+    void setReminders(v)
+      .then((on) => {
+        setOn(on);
+        toast.success(on ? 'Reminders on' : 'Reminders off', on ? 'You will be reminded on the day something is due.' : 'No due-day reminders will be sent.');
+      })
+      .catch((e: Error) => toast.error('Reminders not changed', e.message));
+  };
+
   return (
     <Screen>
+      <Caption>Automation stays on this phone. Nothing is posted without your confirmation.</Caption>
       <Card>
-        <Title>Reminders</Title>
         <Row
+          leading={<IconBadge name="alarm-outline" tone="accent" size={36} />}
           label="Remind me on the day something is due"
-          right={<Switch value={reminders} onValueChange={(v) => void setReminders(v).then(setOn).catch((e: Error) => Alert.alert('Not done', e.message))} />}
+          detail={reminders ? 'Reminders are on' : 'Reminders are off'}
+          right={
+            <Switch
+              value={reminders}
+              onValueChange={changeReminders}
+              trackColor={{ false: colors.raisedHigh, true: colors.accentDim }}
+              thumbColor={reminders ? colors.onAccent : colors.textDim}
+            />
+          }
         />
         <Body muted>Reminders never show amounts. They are refreshed each time you open the app.</Body>
       </Card>
+
       <Card>
-        <Title>Payment notifications</Title>
+        <SectionHeader title="Payment notifications" detail="Suggestions from bank or wallet alerts" />
         {!MoneyCapture && <Body muted>This needs the installed APK.</Body>}
         {MoneyCapture && (
           <>
@@ -65,20 +89,42 @@ export default function Automation() {
               Android lets the app see all notifications once you allow this. It keeps only messages that mention money, from apps you
               switch on below, and drops codes and PINs. They wait for your review; nothing is recorded by itself.
             </Body>
-            <Body>{granted ? 'Notification access is on.' : 'Notification access is off.'}</Body>
-            <Button title="Open Android settings" kind="secondary" onPress={() => MoneyCapture!.openAccessSettings()} />
+            <Row
+              leading={<IconBadge name="shield-checkmark-outline" tone={granted ? 'accent' : 'warn'} size={34} />}
+              label="Notification access"
+              right={<Pill label={granted ? 'On' : 'Off'} tone={granted ? 'positive' : 'negative'} />}
+              style={{ minHeight: 38 }}
+            />
+            <Button title="Open Android settings" kind="secondary" icon="settings-outline" onPress={() => MoneyCapture!.openAccessSettings()} />
             {granted && !apps.length && <Body muted>Apps appear here after they send a message that mentions money.</Body>}
           </>
         )}
       </Card>
-      {apps.map((a) => (
-        <Card key={a.app}>
-          <Row label={a.label} detail={a.app} right={<Switch value={allowed.includes(a.app)} onValueChange={(v) => toggle(a.app, v)} />} />
-          {allowed.includes(a.app) && (
-            <Chips label="Its messages are about" options={moneyAccounts(refs)} value={accounts[a.app] ?? ''} onChange={(v) => setAccount(a.app, v)} />
-          )}
-        </Card>
-      ))}
+
+      {apps.length > 0 && <SectionHeader title="Apps" detail="Choose which apps and which account" />}
+      {apps.map((a) => {
+        const on = allowed.includes(a.app);
+        return (
+          <Card key={a.app}>
+            <Row
+              leading={<IconBadge name="notifications-outline" tone={on ? 'accent' : 'neutral'} size={36} />}
+              label={a.label}
+              detail={a.app}
+              right={
+                <Switch
+                  value={on}
+                  onValueChange={(v) => toggle(a.app, v)}
+                  trackColor={{ false: colors.raisedHigh, true: colors.accentDim }}
+                  thumbColor={on ? colors.onAccent : colors.textDim}
+                />
+              }
+            />
+            {on && (
+              <Chips label="Its messages are about" options={moneyAccounts(refs)} value={accounts[a.app] ?? ''} onChange={(v) => setAccount(a.app, v)} />
+            )}
+          </Card>
+        );
+      })}
     </Screen>
   );
 }

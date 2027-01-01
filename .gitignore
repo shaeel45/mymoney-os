@@ -10,5 +10,6 @@ backups/
 infra/supabase/*.crt
 apps/mobile/android/
 apps/mobile/ios/
+apps/mobile/modules/money-capture/android/build/
 .expo/
 expo-env.d.ts

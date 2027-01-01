@@ -2,7 +2,7 @@ import { accountKinds } from '@mymoney/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { api, queryClient } from '../lib/client';
-import { Body, Button, Chips, Field, Screen } from '../ui/components';
+import { Banner, Button, Card, Chips, Field, Screen } from '../ui/components';
 
 const LABEL = {
   BANK: 'Bank', WALLET: 'Mobile wallet', CASH: 'Cash', CUSTOM: 'Other',
@@ -32,10 +32,14 @@ export default function NewAccount() {
 
   return (
     <Screen>
-      <Chips label="Kind" options={accountKinds.map((k) => ({ value: k, label: LABEL[k] }))} value={kind} onChange={setKind} />
-      <Field label="Name" value={name} onChangeText={setName} maxLength={100} error={error} />
-      <Body muted>No money is added by creating an account.</Body>
-      <Button title="Create" busy={busy} disabled={!name.trim()} onPress={() => void save()} />
+      <Card>
+        <Field label="Name" leadingIcon="create-outline" value={name} onChangeText={setName} maxLength={100} error={error} placeholder="e.g. UBL Current, EasyPaisa, Cash" />
+        <Chips label="Kind" options={accountKinds.map((k) => ({ value: k, label: LABEL[k] }))} value={kind} onChange={setKind} />
+        <Button title="Create account" icon="add-circle-outline" busy={busy} disabled={!name.trim()} onPress={() => void save()} />
+      </Card>
+      <Banner icon="information-circle-outline" tone="info">
+        No money is added by creating an account. Add its verified opening balance from the account screen.
+      </Banner>
     </Screen>
   );
 }

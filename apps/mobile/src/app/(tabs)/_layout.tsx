@@ -1,50 +1,63 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
-import { Pressable, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Fab } from '../../ui/components';
-import { colors } from '../../ui/theme';
+import { colors, fonts } from '../../ui/theme';
 
 const TABS = [
-  { name: 'index', title: 'Home', icon: 'home' },
-  { name: 'activity', title: 'Activity', icon: 'list' },
-  { name: 'accounts', title: 'Accounts', icon: 'wallet' },
-  { name: 'wealth', title: 'Wealth', icon: 'trending-up' },
-  { name: 'reports', title: 'Reports', icon: 'bar-chart' },
+  { name: 'index', title: 'Home', icon: 'home', iconOutline: 'home-outline' },
+  { name: 'activity', title: 'Activity', icon: 'receipt', iconOutline: 'receipt-outline' },
+  { name: 'accounts', title: 'Accounts', icon: 'wallet', iconOutline: 'wallet-outline' },
+  { name: 'wealth', title: 'Wealth', icon: 'trending-up', iconOutline: 'trending-up-outline' },
+  { name: 'reports', title: 'Reports', icon: 'stats-chart', iconOutline: 'stats-chart-outline' },
 ] as const;
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const barHeight = 62 + Math.max(insets.bottom, 8);
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Tabs
         screenOptions={{
-          headerStyle: { backgroundColor: colors.bg },
-          headerTintColor: colors.text,
-          headerShadowVisible: false,
+          headerShown: false,
           sceneStyle: { backgroundColor: colors.bg },
-          tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+          tabBarStyle: {
+            backgroundColor: colors.bgSoft,
+            borderTopColor: colors.border,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            height: barHeight,
+            paddingTop: 8,
+            paddingBottom: Math.max(insets.bottom, 8),
+          },
           tabBarActiveTintColor: colors.accent,
-          tabBarInactiveTintColor: colors.muted,
-          headerRight: () => (
-            <Pressable accessibilityLabel="Settings" onPress={() => router.push('/settings')} style={{ padding: 12 }}>
-              <Ionicons name="settings-outline" size={22} color={colors.text} />
-            </Pressable>
-          ),
+          tabBarInactiveTintColor: colors.faint,
+          tabBarLabelStyle: { fontSize: 11, fontWeight: fonts.semibold, letterSpacing: 0.1, marginTop: 1 },
+          tabBarItemStyle: { paddingVertical: 2 },
         }}
       >
         {TABS.map((t) => (
           <Tabs.Screen
             key={t.name}
             name={t.name}
-            options={{ title: t.title, tabBarIcon: ({ color, size }) => <Ionicons name={t.icon} color={color as string} size={size} /> }}
+            options={{
+              title: t.title,
+              tabBarIcon: ({ color, focused }) => (
+                <View style={[styles.iconPill, focused && styles.iconPillOn]}>
+                  <Ionicons name={focused ? t.icon : t.iconOutline} color={color as string} size={20} />
+                </View>
+              ),
+            }}
           />
         ))}
       </Tabs>
-      <View pointerEvents="box-none" style={{ position: 'absolute', right: 0, bottom: 52 + insets.bottom, width: 100, height: 100 }}>
-        <Fab onPress={() => router.push('/add')} />
-      </View>
+      <Fab onPress={() => router.push('/add')} style={{ bottom: barHeight + 18, right: 20 }} />
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  iconPill: { width: 46, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  iconPillOn: { backgroundColor: colors.accentSoft },
+});

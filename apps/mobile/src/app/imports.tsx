@@ -2,10 +2,12 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
+import { Text } from 'react-native';
 import { moneyAccounts } from '../features/options';
 import { api, queryClient } from '../lib/client';
 import { useGet, useRefs } from '../lib/queries';
-import { Body, Button, Card, Chips, Field, Row, Screen, Status, Title } from '../ui/components';
+import { Body, Button, Caption, Card, Chips, Field, IconBadge, Row, Screen, SectionHeader, Status } from '../ui/components';
+import { colors, space } from '../ui/theme';
 
 interface Batch { id: string; accountId: string; fileName: string; createdAt: string; rows: number; saved: number; waiting: number }
 
@@ -46,28 +48,40 @@ export default function Imports() {
 
   return (
     <Screen onRefresh={() => void batches.refetch()} refreshing={batches.isRefetching}>
+      <Caption>Nothing is saved until you review every row.</Caption>
       <Card>
-        <Title>New statement</Title>
+        <SectionHeader title="New statement" detail="Review before anything posts" />
         <Chips label="Into which account" options={accounts} value={accountId} onChange={setAccount} />
-        <Field label="PDF password, only if the file has one" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
-        {error ? <Body>{error}</Body> : null}
-        <Button title="Choose CSV, Excel or PDF" busy={busy} disabled={!accountId} onPress={() => void choose()} />
-        <Body muted>Nothing is saved until you review it. CSV or Excel is more reliable than PDF.</Body>
+        <Field
+          label="PDF password, only if the file has one"
+          leadingIcon="lock-closed-outline"
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry
+          autoCapitalize="none"
+        />
+        {error ? <Text style={{ color: colors.danger, fontSize: 13, lineHeight: 18 }}>{error}</Text> : null}
+        <Button title="Choose CSV, Excel or PDF" icon="document-attach-outline" busy={busy} disabled={!accountId} onPress={() => void choose()} />
+        <Body muted>CSV or Excel is more reliable than PDF. The uploaded copy is removed from this phone afterwards.</Body>
       </Card>
+
       <Status loading={batches.isLoading} error={batches.error} onRetry={() => void batches.refetch()} />
       {Boolean(batches.data?.length) && (
-        <Card>
-          <Title>Earlier uploads</Title>
+        <Card padded={false} style={{ paddingHorizontal: space.l, paddingVertical: space.s }}>
+          <SectionHeader title="Earlier uploads" detail={`${batches.data!.length} ${batches.data!.length === 1 ? 'file' : 'files'}`} />
           {batches.data!.map((b) => (
             <Row
               key={b.id}
+              leading={<IconBadge name="document-text-outline" tone="info" size={34} />}
               label={b.fileName}
               detail={`${refs.find((r) => r.id === b.accountId)?.name ?? ''} · ${b.saved} saved, ${b.waiting} waiting`}
               onPress={() => router.push({ pathname: '/import/[id]', params: { id: b.id } })}
+              chevron
             />
           ))}
         </Card>
       )}
+      {batches.data && batches.data.length === 0 && <Body muted>No earlier uploads yet.</Body>}
     </Screen>
   );
 }
