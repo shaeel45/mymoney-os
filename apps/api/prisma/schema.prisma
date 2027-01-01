@@ -328,6 +328,40 @@ model ImportRow {
   @@schema("app")
 }
 
+enum SuggestionSource {
+  NOTIFICATION
+  RECEIPT
+  ASSISTANT
+  @@schema("app")
+}
+
+enum SuggestionStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  @@schema("app")
+}
+
+/// Something that might be a transaction. It affects no balance until the owner confirms it.
+model Suggestion {
+  id          String           @id @default(uuid())
+  source      SuggestionSource
+  fingerprint String           @unique
+  moneyIn     Boolean          @default(false)
+  amount      Decimal?         @db.Decimal(18, 2)
+  occurredOn  DateTime         @db.Date
+  description String
+  detail      String?
+  accountId   String?
+  categoryId  String?
+  toAccountId String?
+  status      SuggestionStatus @default(PENDING)
+  entryId     String?
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  @@index([status])
+  @@schema("app")
+}
+
 model BackupRun {
   id              String    @id @default(uuid())
   startedAt       DateTime  @default(now()) @db.Timestamptz(3)

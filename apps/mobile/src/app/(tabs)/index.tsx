@@ -3,7 +3,7 @@ import { usePending } from '../../lib/client';
 import { currentMonth, monthLabel } from '../../lib/dates';
 import { sum } from '../../lib/money';
 import { useAccounts, useEntries, useGet, useMonthReport, useSummary } from '../../lib/queries';
-import type { Overview, Recurring } from '../../lib/types';
+import type { Overview, Recurring, Suggestion } from '../../lib/types';
 import { dayLabel } from '../../lib/dates';
 import { ActionForm } from '../../ui/action-form';
 import { api } from '../../lib/client';
@@ -21,6 +21,7 @@ export default function Home() {
   const recurring = useGet<Recurring[]>('/recurring');
   const queries = [summary, accounts, report, entries, overview, recurring];
   const overdue = recurring.data?.filter((r) => r.overdue).length ?? 0;
+  const waiting = useGet<Suggestion[]>('/suggestions').data?.length ?? 0;
   const reload = () => queries.forEach((q) => void q.refetch());
   const error = queries.find((q) => q.error)?.error;
 
@@ -53,6 +54,8 @@ export default function Home() {
           ))}
         </Card>
       )}
+      <Button title={waiting ? `Review inbox (${waiting})` : 'Review inbox and receipts'} kind={waiting ? 'primary' : 'secondary'} onPress={() => router.push('/inbox')} />
+      <Button title="Ask the assistant" kind="secondary" onPress={() => router.push('/assistant')} />
       <Button title={overdue ? `Bills and salary (${overdue} overdue)` : 'Bills and salary'} kind="secondary" onPress={() => router.push('/recurring')} />
       <Button title="Budgets" kind="secondary" onPress={() => router.push('/budgets')} />
       {summary.data && (

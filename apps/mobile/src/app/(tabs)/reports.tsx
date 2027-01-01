@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { currentMonth, monthLabel, shiftMonth } from '../../lib/dates';
 import { toPaisa } from '../../lib/money';
-import { useMonthReport, useNetWorth } from '../../lib/queries';
+import { useGet, useMonthReport, useNetWorth } from '../../lib/queries';
+import type { Insights } from '../../lib/types';
 import { Body, Button, Card, Money, Row, Screen, Status, Title } from '../../ui/components';
 import { colors } from '../../ui/theme';
 
@@ -20,6 +21,7 @@ export default function Reports() {
   const [month, setMonth] = useState(currentMonth());
   const report = useMonthReport(month);
   const history = useNetWorth(12);
+  const insights = useGet<Insights>(`/reports/insights?month=${month}`);
   const data = report.data;
   const spent = data?.categories.filter((c) => c.type === 'EXPENSE') ?? [];
   const points = history.data?.points ?? [];
@@ -35,6 +37,12 @@ export default function Reports() {
         <Button title="›" kind="secondary" disabled={month >= currentMonth()} onPress={() => setMonth(shiftMonth(month, 1))} />
       </View>
       <Status loading={report.isLoading} error={report.error} onRetry={() => void report.refetch()} />
+      {insights.data && (
+        <Card>
+          <Title>In words</Title>
+          {insights.data.items.map((i) => <Body key={i.text}>{i.text}</Body>)}
+        </Card>
+      )}
       {data && (
         <>
           <Card>

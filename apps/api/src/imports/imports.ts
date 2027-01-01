@@ -299,18 +299,6 @@ export class ImportsService {
     return this.get(id);
   }
 
-  private lines(account: rules.AccountRef, other: rules.AccountRef, amount: Prisma.Decimal) {
-    const out = amount.isNegative();
-    const value = amount.abs().toFixed(2);
-    if (other.type === 'INCOME') return { type: 'INCOME' as const, lines: rules.incomeLines(account, other, value) };
-    if (other.type === 'EXPENSE') {
-      return out
-        ? { type: 'EXPENSE' as const, lines: rules.expenseLines(account, other, value) }
-        : { type: 'REFUND' as const, lines: rules.refundLines(account, other, value) };
-    }
-    return { type: 'TRANSFER' as const, lines: out ? rules.transferLines(account, other, value) : rules.transferLines(other, account, value) };
-  }
-
   /** One row, one atomic transaction. The duplicate and cut-off checks are repeated under a lock. */
   private async post(row: Row) {
     await this.ledger.post(`import-${row.id}`, { row: row.id }, async (tx) => {
@@ -327,7 +315,7 @@ export class ImportsService {
       const account = await this.ledger.account(tx, row.accountId);
       const other = await this.ledger.account(tx, (row.categoryId ?? row.otherAccountId)!);
       return {
-        ...this.lines(account, other, row.amount!),
+        ...rules.signedEntry(account, other, !row.amount!.isNegative(), row.amount!.abs().toFixed(2)),
         occurredOn: date,
         description: row.description,
         notes: row.reference ? `Ref ${row.reference}` : undefined,

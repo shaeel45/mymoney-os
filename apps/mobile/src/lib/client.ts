@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import * as Notifications from 'expo-notifications';
 import { create } from 'zustand';
 import { ApiError, createApiClient, SessionError, type Tokens } from './api';
 import { createQueue, type Pending } from './queue';
@@ -50,5 +51,7 @@ export async function signOut() {
   await api('POST', '/auth/logout').catch(() => {});
   queryClient.clear();
   await secureJson.remove('refs');
+  // No reminders for a signed-out app.
+  await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
   await useSession.getState().update({ tokens: null, lastUsed: {} });
 }

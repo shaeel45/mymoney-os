@@ -9,6 +9,8 @@ import type { Entry, Reconciliation } from '../src/lib/types';
 import { adjustmentParams, explain, parseStatement, searchFrom } from '../src/features/reconcile';
 import { buildBody, keyFor, type FieldSpec } from '../src/features/action';
 import { columnOptions, saveAll, withAmountMode } from '../src/features/import';
+import { toBatches } from '../src/features/capture';
+import { computeReminders } from '../src/features/reminders';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -231,5 +233,22 @@ describe('statement import helpers', () => {
     let calls = 0;
     await saveAll(async () => { calls++; return { posted: 0, linked: 0, failed: [], remaining: 7 }; }, () => {});
     expect(calls).toBe(1);
+  });
+});
+
+describe('automation helpers', () => {
+  it('schedules only upcoming reminders, without amounts', () => {
+    const now = new Date('2027-01-01T06:00:00Z');
+    const list = computeReminders([
+      { label: 'Rent', dueOn: '2027-01-01' }, { label: 'Net', dueOn: '2027-01-05' }, { label: 'Far', dueOn: '2027-06-01' },
+    ], now);
+    expect(list.map((r) => [r.body, r.date.toISOString()])).toEqual([['Net', '2027-01-05T04:00:00.000Z']]);
+  });
+  it('groups captured messages and attaches the chosen account', () => {
+    const messages = Array.from({ length: 51 }, (_, i) => ({ id: `${i}`, app: 'bank', title: 't', text: 'x'.repeat(2000), postedAt: '2027-01-01T00:00:00.000Z' }));
+    const batches = toBatches(messages, { bank: 'acc' });
+    expect(batches.map((b) => b.length)).toEqual([50, 1]);
+    expect(batches[0][0].body).toMatchObject({ accountId: 'acc' });
+    expect(batches[0][0].body.text).toHaveLength(1000);
   });
 });

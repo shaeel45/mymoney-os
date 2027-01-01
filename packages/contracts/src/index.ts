@@ -180,6 +180,36 @@ export type ImportUpload = z.infer<typeof importUploadSchema>;
 export type MappingInput = z.infer<typeof mappingSchema>;
 export type AssignInput = z.infer<typeof assignSchema>;
 
+export const notificationsSchema = z.strictObject({
+  items: z.array(z.strictObject({
+    app: z.string().min(1).max(200),
+    title: z.string().max(200),
+    text: z.string().max(1000),
+    postedAt: z.iso.datetime(),
+    accountId: id.optional(),
+  })).min(1).max(50),
+});
+export const receiptSchema = z.strictObject({ lines: z.array(z.string().max(200)).min(1).max(300) });
+export const confirmSuggestionSchema = z.strictObject({
+  accountId: id,
+  amount: money,
+  occurredOn: day,
+  description: z.string().trim().min(1).max(200),
+  moneyIn: z.boolean(),
+  categoryId: id.optional(),
+  otherAccountId: id.optional(),
+});
+export const mergeTransferSchema = z.strictObject({ expenseId: id, incomeId: id });
+export const assistantSchema = z.strictObject({
+  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(8000) })).min(1).max(20),
+}).refine((v) => v.messages[v.messages.length - 1].role === 'user', { message: 'The last message must be yours' });
+
+export type NotificationsInput = z.infer<typeof notificationsSchema>;
+export type ReceiptInput = z.infer<typeof receiptSchema>;
+export type ConfirmSuggestion = z.infer<typeof confirmSuggestionSchema>;
+export type MergeTransfer = z.infer<typeof mergeTransferSchema>;
+export type AssistantInput = z.infer<typeof assistantSchema>;
+
 export const createAccountSchema = z.strictObject({
   name: z.string().trim().min(1).max(100),
   kind: z.enum(accountKinds),

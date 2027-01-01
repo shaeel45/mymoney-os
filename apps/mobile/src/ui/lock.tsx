@@ -1,7 +1,9 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useCallback, useEffect, useRef } from 'react';
 import { AppState, Modal, StyleSheet, View } from 'react-native';
+import { syncCaptured } from '../lib/capture';
 import { queue } from '../lib/client';
+import { scheduleReminders } from '../lib/reminders';
 import { useSession } from '../lib/session';
 import { Body, Button, Title } from './components';
 import { colors, space } from './theme';
@@ -28,7 +30,7 @@ export function LockGate() {
       const { lockEnabled: on, tokens: signedIn } = useSession.getState();
       if (on && signedIn && leftAt.current && Date.now() - leftAt.current > GRACE_MS) setLocked(true);
       leftAt.current = null;
-      if (signedIn) void queue.flush();
+      if (signedIn) void queue.flush().then(syncCaptured).then(() => scheduleReminders()).catch(() => {});
     });
     return () => sub.remove();
   }, [setLocked]);

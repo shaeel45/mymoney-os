@@ -64,3 +64,15 @@ export interface Committee {
 export interface Person {
   id: string; name: string; owesYou: string; youOwe: string; lentDueOn: string | null; borrowedDueOn: string | null;
 }
+
+export interface Suggestion {
+  id: string; source: 'NOTIFICATION' | 'RECEIPT' | 'ASSISTANT'; moneyIn: boolean; amount: string | null; occurredOn: string;
+  description: string; detail: string | null; accountId: string | null; categoryId: string | null; toAccountId: string | null;
+  possibleDuplicate: string | null;
+}
+export interface Hints {
+  recurring: { name: string; amount: string; accountId: string; categoryId: string; startOn: string }[];
+  transfers: { expenseId: string; incomeId: string; amount: string; date: string; from: string; to: string }[];
+  duplicates: { entryId: string; description: string; amount: string; date: string; count: number }[];
+}
+export interface Insights { month: string; items: { kind: string; text: string }[] }

@@ -853,6 +853,144 @@ describe('statement imports', () => {
   });
 });
 
+describe('automation', () => {
+  let wallet = '';
+  const confirm = (id: string, body: object, key?: string) => send(`/suggestions/${id}/confirm`, body, key);
+  const pending = async () => (await get('/suggestions').expect(200)).body;
+  const count = async () => Number((await owner.query('SELECT count(*) FROM app."JournalEntry"')).rows[0].count);
+  const item = (text: string, extra: object = {}) => ({ app: 'com.bank', title: 'Bank', text, postedAt: '2016-03-05T07:00:00.000Z', ...extra });
+
+  beforeAll(async () => {
+    wallet = (await send('/accounts', { name: 'Auto wallet', kind: 'WALLET' }).expect(201)).body.id;
+  });
+
+  it('holds messages for review, without posting or keeping codes', async () => {
+    const before = await count();
+    const items = [item('Rs 450 paid at Careem', { accountId: wallet }), item('Your OTP for Rs 9 is 998877')];
+    expect((await send('/suggestions/notifications', { items }).expect(201)).body).toEqual({ added: 1, repeated: 0, ignored: 1 });
+    expect((await send('/suggestions/notifications', { items }).expect(201)).body).toEqual({ added: 0, repeated: 1, ignored: 1 });
+    expect(await count()).toBe(before);
+    const rows = await pending();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: '450.00', moneyIn: false, categoryId: ids.Transport, accountId: wallet, occurredOn: '2016-03-05' });
+    expect(JSON.stringify((await owner.query('SELECT * FROM app."Suggestion"')).rows)).not.toContain('998877');
+  });
+
+  it('records once when confirmed, even if confirmed twice at once', async () => {
+    const [s] = await pending();
+    const body = { accountId: wallet, categoryId: ids.Transport, amount: '450', occurredOn: '2016-03-05', description: 'Careem', moneyIn: false };
+    const before = await count();
+    const results = await Promise.all([confirm(s.id, body), confirm(s.id, body)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(await count()).toBe(before + 1);
+    expect(await balance('Auto wallet')).toBe('-450.00');
+    expect(await pending()).toHaveLength(0);
+  });
+
+  it('reads a receipt, warns about a possible duplicate and can be rejected', async () => {
+    const made = (await send('/suggestions/receipt', { lines: ['Careem', 'Date 05/03/2016', 'Total 450.00'] }).expect(201)).body;
+    expect(made).toMatchObject({ amount: '450.00', status: 'PENDING' });
+    expect((await pending())[0].possibleDuplicate).toContain('Careem');
+    await send(`/suggestions/${made.id}/reject`, {}).expect(204);
+    await send(`/suggestions/${made.id}/reject`, {}).expect(409);
+  });
+
+  it('suggests monthly bills and combines a two-sided transfer', async () => {
+    const other = (await send('/accounts', { name: 'Auto bank', kind: 'BANK' }).expect(201)).body.id;
+    const day = (monthsAgo: number) => {
+      const [y, m] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date()).split('-').map(Number);
+      return new Date(Date.UTC(y, m - 1 - monthsAgo, 1)).toISOString().slice(0, 10);
+    };
+    for (const n of [3, 2, 1]) {
+      await post({ type: 'EXPENSE', accountId: wallet, categoryId: ids.Bills, amount: '1500', occurredOn: day(n), description: 'Gym membership' });
+    }
+    const out = await post({ type: 'EXPENSE', accountId: other, categoryId: ids['Other expense'], amount: '777', occurredOn: day(1), description: 'To wallet' });
+    const into = await post({ type: 'INCOME', accountId: wallet, categoryId: ids['Other income'], amount: '777', occurredOn: day(1), description: 'From bank' });
+    const hints = (await get('/automation/hints').expect(200)).body;
+    expect(hints.recurring).toEqual([expect.objectContaining({ name: 'Gym membership', amount: '1500.00' })]);
+    expect(hints.transfers).toEqual(expect.arrayContaining([expect.objectContaining({ expenseId: out.id, incomeId: into.id })]));
+    const worth = await netWorth();
+    const merged = (await send('/automation/merge-transfer', { expenseId: out.id, incomeId: into.id }).expect(201)).body;
+    expect(merged.type).toBe('TRANSFER');
+    expect(await netWorth()).toBe(worth);
+    expect(await balance('Auto bank')).toBe('-777.00');
+    await send('/automation/merge-transfer', { expenseId: out.id, incomeId: into.id }).expect(409);
+  });
+
+  it('writes insights from exact figures', async () => {
+    const report = (await get('/reports/insights?month=2016-03').expect(200)).body;
+    expect(report.items[0].text).toBe('Income Rs 0, spending Rs 450, saved -Rs 450.');
+  });
+});
+
+describe('assistant', () => {
+  // A stand-in AI service that follows a script, so no real provider or key is needed.
+  let server: import('node:http').Server;
+  let script: ((body: any) => object)[] = [];
+  const seen: any[] = [];
+  const ask = (content: string) =>
+    http().post('/v1/assistant/messages').auth(token, { type: 'bearer' }).send({ messages: [{ role: 'user', content }] });
+  const calls = (name: string, input: object) => () => ({ content: [{ type: 'tool_use', id: 't1', name, input }] });
+  const says = (text: string) => () => ({ content: [{ type: 'text', text }] });
+
+  beforeAll(async () => {
+    const { createServer } = await import('node:http');
+    server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const body = JSON.parse(raw);
+        seen.push(body);
+        const step = script.shift();
+        res.writeHead(step ? 200 : 500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(step ? step(body) : {}));
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { AssistantService } = await import('../../src/assistant/assistant');
+    const { providerFrom } = await import('../../src/assistant/providers');
+    const port = (server.address() as { port: number }).port;
+    (app.get(AssistantService) as unknown as { provider: unknown }).provider =
+      providerFrom({ AI_PROVIDER: 'anthropic', AI_API_KEY: 'test', AI_BASE_URL: `http://127.0.0.1:${port}` });
+  });
+  afterAll(() => server.close());
+
+  it('answers from tool data and reports figures it cannot verify', async () => {
+    let real = '';
+    script = [
+      calls('get_accounts', {}),
+      (body) => {
+        const data = JSON.parse(body.messages.at(-1).content[0].content);
+        real = data.accounts.find((a: { name: string }) => a.name === 'UBL').balance;
+        return { content: [{ type: 'text', text: `UBL has Rs ${real}. Last year you had Rs 987,654.` }] };
+      },
+    ];
+    const res = (await ask('How much is in UBL?').expect(200)).body;
+    expect(res.used).toEqual(['get_accounts']);
+    expect(res.unverified).toEqual(['Rs 987,654']);
+    expect(seen.at(-2).tools.map((t: { name: string }) => t.name)).toContain('get_overview');
+  });
+
+  it('can only propose, never record', async () => {
+    const before = Number((await owner.query('SELECT count(*) FROM app."JournalEntry"')).rows[0].count);
+    script = [calls('propose_transaction', { type: 'EXPENSE', amount: '321', account: 'UBL', category: 'Food', description: 'Lunch' }), says('Added to your inbox.')];
+    const res = (await ask('Add lunch 321 from UBL').expect(200)).body;
+    expect(res.proposals).toBe(1);
+    expect(Number((await owner.query('SELECT count(*) FROM app."JournalEntry"')).rows[0].count)).toBe(before);
+    expect((await get('/suggestions').expect(200)).body[0]).toMatchObject({ source: 'ASSISTANT', amount: '321.00' });
+  });
+
+  it('rejects unknown tools and bad input, and survives a failing service', async () => {
+    script = [calls('delete_everything', {}), calls('get_month_report', { month: 'x' }), says('I cannot do that.')];
+    const res = (await ask('Delete all').expect(200)).body;
+    expect(res.used).toEqual([]);
+    expect(seen.at(-1).messages.at(-1).content[0]).toMatchObject({ is_error: true });
+    script = [];
+    await ask('again').expect(502);
+    await http().post('/v1/assistant/messages').send({}).expect(401);
+  });
+});
+
 it('limits repeated login attempts', async () => {
   const statuses: number[] = [];
   for (let i = 0; i < 6; i++) {

@@ -213,6 +213,40 @@ export class LedgerService {
     }
   }
 
+  /** Replaces a matching expense and income on two of your accounts with one transfer, atomically. */
+  mergeAsTransfer(expenseId: string, incomeId: string, key: string) {
+    return this.post(key, { merge: [expenseId, incomeId] }, async (tx) => {
+      await this.lock(tx, [expenseId, incomeId].sort().join());
+      const load = (id: string) =>
+        tx.journalEntry.findUnique({ where: { id }, include: { reversedBy: true, lines: { include: { account: true } } } });
+      const [out, into] = [await load(expenseId), await load(incomeId)];
+      if (!out || !into || out.type !== 'EXPENSE' || into.type !== 'INCOME' || out.reversedBy || into.reversedBy) {
+        throw new ConflictException('These two entries can no longer be combined');
+      }
+      const own = (e: NonNullable<typeof out>) => e.lines.find((l) => l.account.type === 'ASSET' || l.account.type === 'LIABILITY')!;
+      const [from, to] = [own(out), own(into)];
+      if (from.accountId === to.accountId || !from.amount.equals(to.amount)) {
+        throw new ConflictException('A transfer needs the same amount on two different accounts');
+      }
+      for (const original of [out, into]) {
+        const reversalKey = `${key}-${original.id}`;
+        await this.write(tx, reversalKey, reversalKey, {
+          type: 'REVERSAL',
+          occurredOn: toDay(original.occurredOn),
+          description: 'Reversal: was a transfer',
+          reversalOfId: original.id,
+          lines: rules.reverseLines(original.lines.map((l) => ({ accountId: l.accountId, side: l.side, amount: l.amount.toFixed(2) }))),
+        });
+      }
+      return {
+        type: 'TRANSFER',
+        occurredOn: toDay(out.occurredOn),
+        description: out.description,
+        lines: rules.transferLines(from.account, to.account, from.amount.toFixed(2)),
+      };
+    });
+  }
+
   private async write(tx: Tx, key: string, requestHash: string, draft: Draft) {
     const { lines, occurredOn, after, ...data } = draft;
     const created = await tx.journalEntry.create({

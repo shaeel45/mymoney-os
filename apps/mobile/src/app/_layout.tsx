@@ -5,6 +5,8 @@ import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { queryClient, queue } from '../lib/client';
 import { useSession } from '../lib/session';
+import { syncCaptured } from '../lib/capture';
+import { scheduleReminders } from '../lib/reminders';
 import { LockGate } from '../ui/lock';
 import { colors } from '../ui/theme';
 
@@ -13,7 +15,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     void load().then(() => queue.refresh()).then(() => {
-      if (useSession.getState().tokens) void queue.flush();
+      if (useSession.getState().tokens) void queue.flush().then(syncCaptured).then(() => scheduleReminders()).catch(() => {});
     });
   }, [load]);
 
@@ -47,6 +49,9 @@ export default function RootLayout() {
           <Stack.Screen name="check" options={{ title: 'Check my books' }} />
           <Stack.Screen name="budgets" options={{ title: 'Budgets' }} />
           <Stack.Screen name="imports" options={{ title: 'Import statement' }} />
+          <Stack.Screen name="inbox" options={{ title: 'Review inbox' }} />
+          <Stack.Screen name="automation" options={{ title: 'Automation' }} />
+          <Stack.Screen name="assistant" options={{ title: 'Assistant' }} />
           <Stack.Screen name="import/[id]" options={{ title: 'Review import' }} />
           <Stack.Screen name="recurring" options={{ title: 'Bills and salary' }} />
           <Stack.Screen name="create" options={{ title: 'New', presentation: 'modal' }} />

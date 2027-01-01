@@ -67,5 +67,19 @@ export function adjustmentLines(
   return debitAccount ? [debit(account, amount), credit(equity, amount)] : [debit(equity, amount), credit(account, amount)];
 }
 
+/** One movement on your account against a category or another of your accounts. */
+export function signedEntry(account: AccountRef, other: AccountRef, moneyIn: boolean, amount: string) {
+  if (other.type === 'INCOME') {
+    if (!moneyIn) throw new PostingError('Money going out needs an expense category');
+    return { type: 'INCOME' as const, lines: incomeLines(account, other, amount) };
+  }
+  if (other.type === 'EXPENSE') {
+    return moneyIn
+      ? { type: 'REFUND' as const, lines: refundLines(account, other, amount) }
+      : { type: 'EXPENSE' as const, lines: expenseLines(account, other, amount) };
+  }
+  return { type: 'TRANSFER' as const, lines: moneyIn ? transferLines(other, account, amount) : transferLines(account, other, amount) };
+}
+
 export const reverseLines = (lines: Line[]): Line[] =>
   lines.map((l) => ({ ...l, side: l.side === 'DEBIT' ? 'CREDIT' : 'DEBIT' }));
