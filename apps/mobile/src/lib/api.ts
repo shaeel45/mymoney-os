@@ -18,7 +18,7 @@ export interface ApiDeps {
   timeoutMs?: number;
 }
 
-interface Options { body?: unknown; key?: string; auth?: boolean }
+interface Options { body?: unknown; key?: string; auth?: boolean; timeoutMs?: number }
 
 export function normalizeServerUrl(input: string, allowHttp: boolean): string {
   const url = input.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -31,7 +31,7 @@ export function createApiClient(deps: ApiDeps) {
 
   async function send(method: string, path: string, options: Options, token?: string): Promise<Response> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? 15_000);
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? deps.timeoutMs ?? 15_000);
     try {
       return await (deps.fetch ?? fetch)(`${deps.getBaseUrl()}/v1${path}`, {
         method,

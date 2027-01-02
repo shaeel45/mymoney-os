@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { FlatList, View } from 'react-native';
+import { ActivityIndicator, FlatList, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAccounts, useEntries } from '../../lib/queries';
-import { Body, Chips, Status } from '../../ui/components';
+import { Card, Chips, EmptyState, PageHeader, Status } from '../../ui/components';
 import { EntryRow } from '../../ui/entry-row';
 import { colors, space } from '../../ui/theme';
 
 export default function Activity() {
+  const insets = useSafeAreaInsets();
   const [account, setAccount] = useState('all');
   const accounts = useAccounts();
   const entries = useEntries(account === 'all' ? undefined : account);
@@ -15,17 +17,23 @@ export default function Activity() {
   return (
     <FlatList
       style={{ flex: 1, backgroundColor: colors.bg }}
-      contentContainerStyle={{ padding: space.l, gap: space.s, paddingBottom: 96 }}
+      contentContainerStyle={{ paddingTop: insets.top + space.l, paddingHorizontal: space.l, paddingBottom: 110, gap: space.s }}
       data={items}
       keyExtractor={(e) => e.id}
-      renderItem={({ item }) => <EntryRow entry={item} />}
+      renderItem={({ item }) => (
+        <Card padded={false} style={{ paddingHorizontal: space.l, paddingVertical: 2 }}>
+          <EntryRow entry={item} />
+        </Card>
+      )}
       ListHeaderComponent={
-        <View style={{ gap: space.m }}>
-          <Chips options={options} value={account} onChange={setAccount} />
+        <View style={{ gap: space.m, marginBottom: space.xs }}>
+          <PageHeader title="Activity" subtitle="Every entry, newest first" />
+          <Chips options={options} value={account} onChange={setAccount} horizontal />
           <Status loading={entries.isLoading} error={entries.error} onRetry={() => void entries.refetch()} />
         </View>
       }
-      ListEmptyComponent={entries.data ? <Body muted>No transactions here yet.</Body> : undefined}
+      ListEmptyComponent={entries.data && !entries.isLoading ? <EmptyState icon="receipt-outline" title="No transactions here yet" message="Entries you add appear here with their accounts and amounts." /> : undefined}
+      ListFooterComponent={entries.isFetchingNextPage ? <ActivityIndicator color={colors.accent} style={{ marginTop: space.l }} /> : undefined}
       onEndReached={() => entries.hasNextPage && !entries.isFetchingNextPage && void entries.fetchNextPage()}
       refreshing={entries.isRefetching && !entries.isFetchingNextPage}
       onRefresh={() => void entries.refetch()}

@@ -5,15 +5,18 @@ import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { queryClient, queue } from '../lib/client';
 import { useSession } from '../lib/session';
+import { syncCaptured } from '../lib/capture';
+import { scheduleReminders } from '../lib/reminders';
 import { LockGate } from '../ui/lock';
 import { colors } from '../ui/theme';
+import { ToastHost } from '../ui/toast';
 
 export default function RootLayout() {
   const { ready, tokens, load } = useSession();
 
   useEffect(() => {
     void load().then(() => queue.refresh()).then(() => {
-      if (useSession.getState().tokens) void queue.flush();
+      if (useSession.getState().tokens) void queue.flush().then(syncCaptured).then(() => scheduleReminders()).catch(() => {});
     });
   }, [load]);
 
@@ -33,7 +36,11 @@ export default function RootLayout() {
         screenOptions={{
           headerStyle: { backgroundColor: colors.bg },
           headerTintColor: colors.text,
+          headerTitleStyle: { fontSize: 17, fontWeight: '700' },
+          headerShadowVisible: false,
+          headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: colors.bg },
+          animation: 'slide_from_right',
         }}
       >
         <Stack.Protected guard={signedIn}>
@@ -46,6 +53,11 @@ export default function RootLayout() {
           <Stack.Screen name="reconcile/[id]" options={{ title: 'Reconcile' }} />
           <Stack.Screen name="check" options={{ title: 'Check my books' }} />
           <Stack.Screen name="budgets" options={{ title: 'Budgets' }} />
+          <Stack.Screen name="imports" options={{ title: 'Import statement' }} />
+          <Stack.Screen name="inbox" options={{ title: 'Review inbox' }} />
+          <Stack.Screen name="automation" options={{ title: 'Automation' }} />
+          <Stack.Screen name="assistant" options={{ title: 'Assistant' }} />
+          <Stack.Screen name="import/[id]" options={{ title: 'Review import' }} />
           <Stack.Screen name="recurring" options={{ title: 'Bills and salary' }} />
           <Stack.Screen name="create" options={{ title: 'New', presentation: 'modal' }} />
           <Stack.Screen name="investment/[id]" options={{ title: 'Investment' }} />
@@ -56,6 +68,7 @@ export default function RootLayout() {
           <Stack.Screen name="login" options={{ headerShown: false }} />
         </Stack.Protected>
       </Stack>
+      <ToastHost />
       <LockGate />
     </QueryClientProvider>
   );

@@ -9,6 +9,8 @@ GRANT SELECT ON "app"."BackupRun" TO mymoney_app;
 GRANT SELECT, INSERT ON "app"."Reconciliation" TO mymoney_app;
 GRANT SELECT, INSERT, UPDATE ON "app"."Setting", "app"."RecurringRule", "app"."Investment", "app"."Valuation", "app"."Committee", "app"."Person" TO mymoney_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON "app"."Budget" TO mymoney_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "app"."ImportBatch", "app"."ImportRow" TO mymoney_app;
+GRANT SELECT, INSERT, UPDATE ON "app"."Suggestion" TO mymoney_app;
 GRANT SELECT, INSERT ON "app"."Occurrence", "app"."InvestmentEvent", "app"."CommitteePayment" TO mymoney_app;
 
 GRANT SELECT ON ALL TABLES IN SCHEMA "app" TO mymoney_backup;

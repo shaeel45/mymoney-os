@@ -17,8 +17,11 @@
     "start": "npm run start -w @mymoney/api",
     "test": "npm run build && npm run test -w @mymoney/api && npm run test -w @mymoney/mobile",
     "test:api": "npm run build && npm run test -w @mymoney/api",
-    "postinstall": "patch-package",
-    "test:mobile": "npm run build -w @mymoney/contracts && npm run typecheck -w @mymoney/mobile && npm run test -w @mymoney/mobile"
+    "test:mobile": "npm run build -w @mymoney/contracts && npm run typecheck -w @mymoney/mobile && npm run test -w @mymoney/mobile",
+    "postinstall": "patch-package"
+  },
+  "devDependencies": {
+    "patch-package": "^8.0.1"
   },
   "overrides": {
     "react": "19.3.0",

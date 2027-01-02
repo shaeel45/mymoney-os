@@ -2,23 +2,24 @@
   "expo": {
     "name": "MyMoney OS",
     "slug": "mymoney-os",
-    "version": "0.4.0",
+    "version": "0.7.0",
     "orientation": "portrait",
     "scheme": "mymoneyos",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0B1220",
+    "backgroundColor": "#080E1C",
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.mymoneyos.app",
       "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0B1220"
+        "backgroundColor": "#080E1C"
       },
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO"
       ],
       "permissions": [
         "android.permission.USE_BIOMETRIC",
@@ -34,7 +35,16 @@
           "configureAndroidBackup": true
         }
       ],
-      "expo-local-authentication"
+      "expo-local-authentication",
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "MyMoney OS uses the camera to read receipts on this phone.",
+          "photosPermission": "MyMoney OS reads the receipt photo you choose.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "extra": {
       "router": {

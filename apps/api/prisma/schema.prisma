@@ -271,6 +271,97 @@ model Person {
   @@schema("app")
 }
 
+enum RowStatus {
+  NEW
+  DUPLICATE
+  MATCH
+  BEFORE_CUTOFF
+  INVALID
+  @@schema("app")
+}
+
+enum RowDecision {
+  IMPORT
+  LINK
+  SKIP
+  @@schema("app")
+}
+
+/// One uploaded statement. The file itself is not kept, only the text read from it.
+model ImportBatch {
+  id         String      @id @default(uuid())
+  accountId  String
+  fileName   String
+  fileSha256 String
+  kind       String
+  table      Json
+  mapping    Json?
+  createdAt  DateTime    @default(now()) @db.Timestamptz(3)
+  rows       ImportRow[]
+  @@index([accountId])
+  @@schema("app")
+}
+
+model ImportRow {
+  id             String      @id @default(uuid())
+  batchId        String
+  batch          ImportBatch @relation(fields: [batchId], references: [id])
+  accountId      String
+  line           Int
+  date           DateTime?   @db.Date
+  description    String
+  reference      String?
+  amount         Decimal?    @db.Decimal(18, 2)
+  balance        Decimal?    @db.Decimal(18, 2)
+  fingerprint    String
+  ordinal        Int
+  status         RowStatus
+  decision       RowDecision
+  categoryId     String?
+  otherAccountId String?
+  matchEntryId   String?
+  note           String?
+  /// Set once, when the row is posted or linked. Never changes afterwards.
+  entryId        String?
+  @@index([batchId])
+  @@index([accountId, fingerprint])
+  @@schema("app")
+}
+
+enum SuggestionSource {
+  NOTIFICATION
+  RECEIPT
+  ASSISTANT
+  @@schema("app")
+}
+
+enum SuggestionStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  @@schema("app")
+}
+
+/// Something that might be a transaction. It affects no balance until the owner confirms it.
+model Suggestion {
+  id          String           @id @default(uuid())
+  source      SuggestionSource
+  fingerprint String           @unique
+  moneyIn     Boolean          @default(false)
+  amount      Decimal?         @db.Decimal(18, 2)
+  occurredOn  DateTime         @db.Date
+  description String
+  detail      String?
+  accountId   String?
+  categoryId  String?
+  toAccountId String?
+  status      SuggestionStatus @default(PENDING)
+  entryId     String?
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  @@index([status])
+  @@schema("app")
+}
+
 model BackupRun {
   id              String    @id @default(uuid())
   startedAt       DateTime  @default(now()) @db.Timestamptz(3)

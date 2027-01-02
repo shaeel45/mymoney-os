@@ -146,6 +146,70 @@ export type Payout = z.infer<typeof payoutSchema>;
 export type UpdatePerson = z.infer<typeof updatePersonSchema>;
 export type PersonAction = z.infer<typeof personActionSchema>;
 
+const column = z.number().int().min(0).max(100);
+export const importUploadSchema = z.strictObject({
+  accountId: id,
+  fileName: z.string().trim().min(1).max(200),
+  contentBase64: z.string().min(1).max(8_000_000, 'The file is too large (about 5 MB at most)'),
+  password: z.string().max(100).optional(),
+});
+export const mappingSchema = z.strictObject({
+  headerRow: z.number().int().min(0).max(3000),
+  date: column,
+  description: z.array(column).min(1).max(5),
+  reference: column.optional(),
+  amount: column.optional(),
+  debit: column.optional(),
+  credit: column.optional(),
+  balance: column.optional(),
+  dateOrder: z.enum(['DMY', 'MDY']),
+  invertSign: z.boolean(),
+}).refine((m) => (m.amount !== undefined) !== (m.debit !== undefined && m.credit !== undefined), {
+  message: 'Choose either one amount column, or both money-out and money-in columns',
+});
+export const assignSchema = z.strictObject({
+  /** ONE row, every row with the same description, or all rows still without a category. */
+  scope: z.enum(['ONE', 'SAME_DESCRIPTION', 'ALL_UNASSIGNED_IN', 'ALL_UNASSIGNED_OUT']),
+  rowId: id.optional(),
+  decision: z.enum(['IMPORT', 'LINK', 'SKIP']).optional(),
+  categoryId: id.optional(),
+  otherAccountId: id.optional(),
+});
+
+export type ImportUpload = z.infer<typeof importUploadSchema>;
+export type MappingInput = z.infer<typeof mappingSchema>;
+export type AssignInput = z.infer<typeof assignSchema>;
+
+export const notificationsSchema = z.strictObject({
+  items: z.array(z.strictObject({
+    app: z.string().min(1).max(200),
+    title: z.string().max(200),
+    text: z.string().max(1000),
+    postedAt: z.iso.datetime(),
+    accountId: id.optional(),
+  })).min(1).max(50),
+});
+export const receiptSchema = z.strictObject({ lines: z.array(z.string().max(200)).min(1).max(300) });
+export const confirmSuggestionSchema = z.strictObject({
+  accountId: id,
+  amount: money,
+  occurredOn: day,
+  description: z.string().trim().min(1).max(200),
+  moneyIn: z.boolean(),
+  categoryId: id.optional(),
+  otherAccountId: id.optional(),
+});
+export const mergeTransferSchema = z.strictObject({ expenseId: id, incomeId: id });
+export const assistantSchema = z.strictObject({
+  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(8000) })).min(1).max(20),
+}).refine((v) => v.messages[v.messages.length - 1].role === 'user', { message: 'The last message must be yours' });
+
+export type NotificationsInput = z.infer<typeof notificationsSchema>;
+export type ReceiptInput = z.infer<typeof receiptSchema>;
+export type ConfirmSuggestion = z.infer<typeof confirmSuggestionSchema>;
+export type MergeTransfer = z.infer<typeof mergeTransferSchema>;
+export type AssistantInput = z.infer<typeof assistantSchema>;
+
 export const createAccountSchema = z.strictObject({
   name: z.string().trim().min(1).max(100),
   kind: z.enum(accountKinds),

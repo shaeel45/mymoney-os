@@ -1,4 +1,4 @@
-# MyMoney OS (Milestones 1 to 4)
+# MyMoney OS (Milestones 1 to 7)
 
 Backend: NestJS 11, Prisma 7.10, PostgreSQL 17. App: Expo SDK 58, Android.
 
@@ -13,7 +13,8 @@ Works from any earlier milestone. `npm run migrate` applies whatever is missing.
    screens and the backup fail with "permission denied".
 5. Restart the API, commit and push (so the nightly backup uses the new files), and rebuild the APK.
 
-Investment, receivable and payable accounts you already made appear in the new lists. Older backups can
+Milestones 5 to 7 add native code, so the app must be rebuilt. Investment, receivable and payable
+accounts you already made appear in the new lists. Older backups can
 still be restored with the new `restore.sh`.
 
 ## How planning items are treated
@@ -28,6 +29,59 @@ still be restored with the new `restore.sh`.
   you; after it, the rest are your debt. A payout below or above the total of all installments is
   recorded as a fee or gain on the payout date. Use two committees if you hold two shares.
 - **People:** lending and borrowing are never income or expense. A gift is an ordinary expense.
+
+## Importing old statements
+
+In the app: **Accounts**, then **Import a statement**. CSV, `.xlsx` and text PDFs work; scanned PDFs and old
+`.xls` files do not. Try one short statement first, and take a backup before a large import.
+
+1. Choose the account and file. Check which columns are the date, description and amounts.
+2. Set the opening balance: the balance at the end of the day before your first imported line. The app
+   suggests it when the file has a running balance. Lines on or before that day are never imported.
+3. Review. Choose categories; nothing is saved until you press **Save**.
+4. For money moved between your own accounts, choose the other account instead of a category. When you
+   import the other account's statement, that line then shows as already entered.
+5. Press **Compare with statement balance**.
+
+Importing the same or an overlapping statement again skips lines already saved. **Undo this import**
+reverses what it posted. A line you typed by hand within two days, with the same amount, is offered as a
+match; check these, because two real payments can look alike.
+
+## Automation
+
+Everything found automatically waits in the **Review inbox** until you confirm it.
+
+- **Payment notifications:** in **Automation**, open Android settings and allow notification access. A
+  sideloaded app may show this greyed out: open the app's info page, then the menu, then
+  "Allow restricted settings". After a bank or wallet app sends a message mentioning money, switch that
+  app on and choose its account. Codes, PINs and passwords are dropped and long numbers are masked.
+- **SMS:** the app requests no SMS permission. If your bank only sends SMS, you can switch on your Messages
+  app; its money messages are then read the same way.
+- **Receipts:** scan from the inbox. Text is read on the phone (Latin letters only, not Urdu); the photo is
+  deleted afterwards and is not stored with the entry. A total is filled in only when it is labelled.
+- **Reminders:** switch on in Automation. They are refreshed when you open the app.
+- The inbox also points out likely monthly bills, transfers recorded as two entries, and identical entries.
+
+## AI assistant (optional, off by default)
+
+Add to `apps/api/.env` and restart the API.
+
+```env
+AI_PROVIDER=anthropic
+AI_API_KEY=your-key-from-the-Claude-Console
+AI_MODEL=claude-sonnet-5-6
+```
+
+Use `AI_MODEL=claude-haiku-5-5` for a cheaper model. This is billed by usage, separately from any chat
+subscription. To keep data on your computer, run a local model with an OpenAI-style endpoint and set
+`AI_PROVIDER=openai`, `AI_BASE_URL` and `AI_MODEL`; the model must support tool calling.
+
+- With a cloud provider, the records needed to answer a question (balances, descriptions, names) are sent
+  to that provider.
+- The assistant reads through fixed server functions. It cannot change the ledger; it can only put a
+  proposed entry in the review inbox.
+- Money figures in an answer that are not found in the data it read are listed under the answer. This
+  catches invented numbers, not a correct number used in the wrong sentence.
 
 ## Checking your money (monthly)
 
@@ -119,6 +173,10 @@ reused only when retrying that same entry. Amounts are strings, e.g. `"1500.50"`
 | `/investments`, `/:id/contribute` *, `/redeem` *, `/income` *, `PUT /:id/valuations` | Investments |
 | `/committees`, `/:id/installments` *, `/:id/payout` * | Committees |
 | `/people`, `/people/:id/actions` * | Lending and borrowing |
+| `/imports`, `PUT /:id/mapping`, `PATCH /:id/rows`, `/:id/confirm`, `/:id/undo` | Statement imports |
+| `/suggestions`, `/notifications`, `/receipt`, `/:id/confirm` *, `/:id/reject` | Review inbox |
+| `GET /reports/insights`, `GET /automation/hints`, `POST /automation/merge-transfer` * | Insights and hints |
+| `GET /assistant/status`, `POST /assistant/messages` | Assistant |
 | `GET /reports/validation` | Checks that the books add up, plus warnings |
 | `GET`, `POST /reconciliations` | Compare a statement balance (`accountId`, `asOf`, `statementBalance`) |
 | `POST /accounts/:id/opening-balance` * | One active opening balance per account |
@@ -179,6 +237,15 @@ Do this drill monthly.
 
 ## Not yet verified
 
+- The Android capture and scanning code has not been built into an APK. It compiles against the Android
+  library, with stand-ins for the Expo and ML Kit parts. If the EAS build fails, send the log.
+- Reading real UBL, Habib Metro or EasyPaisa notifications, and real receipts.
+- The assistant with a real AI service; tests use a scripted stand-in.
+
+- Imports with real UBL, Habib Metro or EasyPaisa statements. PDF reading in particular was tested only
+  with simple generated files.
+- Picking a file on a phone.
+
 - `prisma migrate deploy` itself: the engine could not be downloaded where this was built. The SQL was
   applied to PostgreSQL 17 directly.
 - Anything against a real Supabase project, the GitHub Actions workflow and rclone uploads.
@@ -192,7 +259,7 @@ Do this drill monthly.
 - No password change or reset.
 - Balances may go negative; "Check my books" warns about it.
 - Planning actions need a connection; only ordinary entries are queued offline.
-- No reminders yet (Milestone 6).
+- Receipt photos and other attachments are not stored.
 - Bills, committees, investments and people cannot be deleted, and a bill's account or schedule cannot be
   edited: pause it and add a new one.
 - No report export yet.

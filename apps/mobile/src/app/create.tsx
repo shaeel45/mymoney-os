@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { api } from '../lib/client';
 import { today } from '../lib/dates';
 import { ActionForm } from '../ui/action-form';
-import { Body, Screen } from '../ui/components';
+import { Banner, Screen } from '../ui/components';
 
 const FREQUENCIES = [{ value: 'MONTHLY', label: 'Monthly' }, { value: 'WEEKLY', label: 'Weekly' }];
 
@@ -15,7 +15,7 @@ export default function Create() {
       <Screen>
         <ActionForm
           title="New committee"
-          button="Create"
+          button="Create committee"
           onDone={done}
           initial={{ frequency: 'MONTHLY', startOn: today(), paidBefore: '0' }}
           fields={[
@@ -31,7 +31,9 @@ export default function Create() {
           ]}
           submit={(body) => api('POST', '/committees', { body })}
         />
-        <Body muted>Installments already paid are entered as an opening position. No money moves out of your accounts for them.</Body>
+        <Banner icon="information-circle-outline" tone="info">
+          Installments already paid are entered as an opening position. No money moves out of your accounts for them.
+        </Banner>
       </Screen>
     );
   }
@@ -40,7 +42,7 @@ export default function Create() {
       <Screen>
         <ActionForm
           title="New investment"
-          button="Create"
+          button="Create investment"
           onDone={done}
           initial={{ compliance: 'UNSPECIFIED' }}
           fields={[
@@ -51,13 +53,18 @@ export default function Create() {
           ]}
           submit={(body) => api('POST', '/investments', { body })}
         />
-        <Body muted>The classification is your own label. The app makes no religious ruling.</Body>
+        <Banner icon="information-circle-outline" tone="info">
+          The classification is your own label. The app makes no religious ruling.
+        </Banner>
       </Screen>
     );
   }
   return (
     <Screen>
-      <ActionForm title="New person" button="Create" onDone={done} fields={[{ name: 'name', label: 'Name', kind: 'text' }]} submit={(body) => api('POST', '/people', { body })} />
+      <ActionForm title="New person" button="Create person" onDone={done} fields={[{ name: 'name', label: 'Name', kind: 'text' }]} submit={(body) => api('POST', '/people', { body })} />
+      <Banner icon="information-circle-outline" tone="info">
+        Track money lent, borrowed and repaid with this person.
+      </Banner>
     </Screen>
   );
 }
