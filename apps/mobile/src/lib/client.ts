@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import { create } from 'zustand';
 import { toast } from '../ui/toast';
 import { ApiError, createApiClient, RetryableError, SessionError, type Request, type Tokens } from './api';
+import { clearNativeCapture, pushNativeCapture } from './capture-config';
 import { createQueue, type Pending } from './queue';
 import { secureJson, useSession } from './session';
 
@@ -23,9 +24,29 @@ const rawApi = createApiClient({
   saveTokens: (tokens) => useSession.getState().update({ tokens }),
   onSessionExpired: async () => {
     queryClient.clear();
-    await useSession.getState().update({ tokens: null });
+    clearNativeCapture();
+    await useSession.getState().update({ tokens: null, deviceToken: null });
   },
 });
+
+let deviceIssue: Promise<string | null> | null = null;
+
+/** Gets an opaque token for background capture once per session; only its hash is stored by the API. */
+export function ensureDeviceToken(): Promise<string | null> {
+  const state = useSession.getState();
+  if (!state.tokens) return Promise.resolve(null);
+  if (state.deviceToken) return Promise.resolve(state.deviceToken);
+  deviceIssue ??= (async () => {
+    try {
+      const made = await rawApi<{ token: string }>('POST', '/auth/device-token', { body: { name: 'Android app' } });
+      await useSession.getState().update({ deviceToken: made.token });
+      return made.token;
+    } catch {
+      return null;
+    }
+  })().finally(() => { deviceIssue = null; });
+  return deviceIssue;
+}
 
 /** Friendly wording for every endpoint, so each success and failure tells the owner what happened. */
 function actionText(method: string, path: string): { success: string; failure: string } {
@@ -57,6 +78,7 @@ function actionText(method: string, path: string): { success: string; failure: s
     return { success: 'Recurring item updated', failure: "Couldn't update recurring item" };
   }
   if (path.startsWith('/suggestions')) {
+    if (path.endsWith('/notifications')) return { success: 'Alerts checked', failure: "Couldn't send alerts" };
     if (path.endsWith('/confirm')) return { success: 'Recorded', failure: "Couldn't record this" };
     if (path.endsWith('/reject')) return { success: 'Dismissed', failure: "Couldn't dismiss this" };
     if (path.endsWith('/receipt')) return { success: 'Receipt scanned', failure: "Couldn't read the receipt" };
@@ -143,20 +165,23 @@ export const queue = createQueue(
 );
 
 export async function signIn(baseUrl: string, email: string, password: string) {
-  await useSession.getState().update({ baseUrl, email });
+  await useSession.getState().update({ baseUrl, email, deviceToken: null });
   const tokens = await api<Tokens>('POST', '/auth/login', { body: { email, password }, auth: false });
   queryClient.clear();
   await useSession.getState().update({ tokens: { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken } });
   useSession.getState().setLocked(false);
+  if (await ensureDeviceToken()) await pushNativeCapture();
+  else clearNativeCapture();
 }
 
 export async function signOut() {
   // Best effort: the phone forgets the tokens even if the server cannot be reached.
   await rawApi('POST', '/auth/logout').catch(() => {});
   queryClient.clear();
+  clearNativeCapture();
   await secureJson.remove('refs');
   // No reminders for a signed-out app.
   await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
-  await useSession.getState().update({ tokens: null, lastUsed: {} });
+  await useSession.getState().update({ tokens: null, deviceToken: null, lastUsed: {} });
   toast.success('Signed out');
 }

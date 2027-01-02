@@ -17,4 +17,7 @@ android {
 dependencies {
   // On-device text recognition: receipt photos never leave the phone.
   implementation 'com.google.mlkit:text-recognition:16.0.1'
+  // Direct HTTPS upload from the notification listener, with retry when the network returns.
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  implementation 'androidx.work:work-runtime-ktx:2.10.0'
 }

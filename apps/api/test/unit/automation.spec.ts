@@ -1,4 +1,5 @@
-import { keywordCategory, mask, parseMessage, parseReceipt } from '../../src/automation/parsing';
+import { analyzeNotification, keywordCategory, mask, parseMessage, parseReceipt } from '../../src/automation/parsing';
+import { sourceForPackage } from '../../src/automation/sources';
 import { providerFrom } from '../../src/assistant/providers';
 import { unverifiedFigures } from '../../src/assistant/verify';
 
@@ -22,6 +23,40 @@ it('never keeps account, card or phone numbers', () => {
   const read = parseMessage('Bank', 'Rs 10 paid to 03001234567 from PK36SCBL0000001123456702, card 4111 1111 1111 1111');
   expect(JSON.stringify(read)).not.toMatch(/\d{6}|1111 1111|SCBL/);
   expect(mask('Ref 12345 ok')).toBe('Ref 12345 ok');
+});
+
+it('reads bank layouts strictly enough for automatic posting', () => {
+  expect(analyzeNotification('NayaPay', 'You sent Rs 5,000 to Bilal. Ref: NP-12345')).toMatchObject({
+    moneyIn: false, direction: 'debit', amount: '5000.00', currency: 'PKR', counterparty: 'Bilal', refId: 'NP-12345',
+    selfTransferHint: false,
+  });
+  expect(analyzeNotification('UBL Digital', 'You received PKR 2,000 from Ayesha Khan via transfer.')).toMatchObject({
+    moneyIn: true, direction: 'credit', amount: '2000.00', counterparty: 'Ayesha Khan',
+  });
+  expect(analyzeNotification('NayaPay', 'PKR 3,000 transferred from your NayaPay account to your UBL account (self transfer)'))
+    .toMatchObject({ direction: 'debit', amount: '3000.00', selfTransferHint: true });
+  expect(analyzeNotification('Easypaisa', 'You have received Rs. 1500 from Ali Raza. New balance is Rs 3,000'))
+    .toMatchObject({ direction: 'credit', amount: '1500.00', counterparty: 'Ali Raza' });
+  expect(analyzeNotification('UBL Digital', 'PKR 2,500.00 debited from your account 0123456789012 at KFC Clifton on 05-01-2027. Avl Bal PKR 90,000.00'))
+    .toMatchObject({ direction: 'debit', amount: '2500.00', counterparty: 'KFC Clifton' });
+});
+
+it('sends unclear or foreign-currency alerts to review instead of guessing', () => {
+  expect(analyzeNotification('UBL Digital', 'PKR 450 at Careem')).toMatchObject({ review: 'missing-direction', amount: '450.00' });
+  expect(analyzeNotification('UBL Digital', 'PKR 0.00 debited from your account')).toMatchObject({ review: 'invalid-amount' });
+  expect(analyzeNotification('UBL Digital', 'PKR -50.00 debited from your account')).toMatchObject({ review: 'invalid-amount' });
+  expect(analyzeNotification('UBL Digital', 'Your account was debited today')).toMatchObject({ review: 'missing-amount' });
+  expect(analyzeNotification('UBL Digital', 'Your card was charged USD 25 at a shop')).toMatchObject({ review: 'unsupported-currency' });
+  expect(analyzeNotification('Shop', 'Your OTP for Rs 500 is 123456')).toEqual({ ignored: 'secret' });
+});
+
+it('recognises only known bank, wallet and messaging packages', () => {
+  expect(sourceForPackage('com.nayapay.app')?.id).toBe('NAYAPAY');
+  expect(sourceForPackage('app.com.brd')?.id).toBe('UBL_DIGITAL');
+  expect(sourceForPackage('com.ubl.digital')?.id).toBe('UBL_DIGITAL');
+  expect(sourceForPackage('pk.com.telenor.phoenix')?.id).toBe('EASYPAISA');
+  expect(sourceForPackage('com.google.android.apps.messaging')?.id).toBe('SMS');
+  expect(sourceForPackage('com.example.unknown')).toBeNull();
 });
 
 it('takes a receipt total only when it is labelled', () => {

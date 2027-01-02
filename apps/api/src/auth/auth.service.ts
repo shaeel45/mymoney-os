@@ -59,9 +59,37 @@ export class AuthService {
     return (await this.db.session.count({ where: { familyId, revokedAt: null, expiresAt: { gt: new Date() } } })) > 0;
   }
 
+  /** Issues an opaque token for native background capture. Only its hash is stored. */
+  async issueDeviceToken(userId: string, familyId: string, name?: string) {
+    if (!(await this.isActive(familyId))) throw new UnauthorizedException('Session expired');
+    const token = `mmdt_${randomBytes(32).toString('base64url')}`;
+    const row = await this.db.$transaction(async (tx) => {
+      const created = await tx.deviceToken.create({
+        data: { userId, familyId, name: name ?? null, tokenHash: sha256(token) },
+        select: { id: true, name: true, createdAt: true },
+      });
+      await this.audit.record(tx, 'auth.device_token', 'DeviceToken', created.id);
+      return created;
+    });
+    return { id: row.id, token, name: row.name, createdAt: row.createdAt };
+  }
+
+  /** Resolves a device token to its session family; revoked tokens and dead families fail. */
+  async resolveDeviceToken(token: string): Promise<AccessClaims | null> {
+    if (!token.startsWith('mmdt_')) return null;
+    const row = await this.db.deviceToken.findUnique({
+      where: { tokenHash: sha256(token) },
+      select: { userId: true, familyId: true, revokedAt: true },
+    });
+    if (!row || row.revokedAt || !(await this.isActive(row.familyId))) return null;
+    return { sub: row.userId, fam: row.familyId };
+  }
+
   private async revokeFamily(familyId: string, action: string) {
     await this.db.$transaction(async (tx) => {
-      await tx.session.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+      const now = new Date();
+      await tx.session.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: now } });
+      await tx.deviceToken.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: now } });
       await this.audit.record(tx, action, 'Session', familyId);
     });
   }

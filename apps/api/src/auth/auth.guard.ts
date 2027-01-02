@@ -5,6 +5,8 @@ import { AuthService, type AccessClaims } from './auth.service';
 
 /** Every route requires a session unless marked @Public(). */
 export const Public = () => SetMetadata('public', true);
+/** Native device tokens are accepted only on routes marked with this, never on the whole API. */
+export const DeviceTokenAllowed = () => SetMetadata('deviceToken', true);
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -19,13 +21,21 @@ export class AuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const [scheme, token] = String(request.headers.authorization ?? '').split(' ');
     if (scheme !== 'Bearer' || !token) throw new UnauthorizedException();
-    let claims: AccessClaims;
+
+    let claims: AccessClaims | null = null;
     try {
-      claims = await this.jwt.verifyAsync<AccessClaims>(token, { algorithms: ['HS256'] });
+      const decoded = await this.jwt.verifyAsync<AccessClaims>(token, { algorithms: ['HS256'] });
+      if (typeof decoded.sub === 'string' && typeof decoded.fam === 'string') claims = { sub: decoded.sub, fam: decoded.fam };
     } catch {
-      throw new UnauthorizedException();
+      claims = null;
     }
-    if (!(await this.auth.isActive(claims.fam))) throw new UnauthorizedException();
+    if (claims) {
+      if (!(await this.auth.isActive(claims.fam))) throw new UnauthorizedException();
+    } else {
+      const allowed = this.reflector.getAllAndOverride<boolean>('deviceToken', [context.getHandler(), context.getClass()]);
+      claims = allowed ? await this.auth.resolveDeviceToken(token) : null;
+      if (!claims) throw new UnauthorizedException();
+    }
     request.auth = claims;
     return true;
   }

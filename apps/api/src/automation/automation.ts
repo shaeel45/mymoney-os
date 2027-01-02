@@ -5,6 +5,7 @@ import {
 } from '@mymoney/contracts';
 import { createHash } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
+import { DeviceTokenAllowed } from '../auth/auth.guard';
 import { todayInKarachi, toDate, toDay } from '../common/dates';
 import { isUniqueViolation } from '../common/prisma-errors';
 import { addDays } from '../common/schedule';
@@ -16,10 +17,19 @@ import * as rules from '../ledger/posting-rules';
 import { LedgerService } from '../ledger/ledger.service';
 import { requireKey } from '../ledger/transactions.controller';
 import { InsightsService } from './insights';
-import { keywordCategory, mask, parseMessage, parseReceipt } from './parsing';
+import { analyzeNotification, keywordCategory, mask, parseReceipt, type ParsedNotification } from './parsing';
+import { sourceForPackage } from './sources';
 
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+const BUCKET_MS = 60_000;
+const PAIR_WINDOW_MS = 5 * 60_000;
 type NewSuggestion = Prisma.SuggestionUncheckedCreateInput;
+type NotificationItem = NotificationsInput['items'][number];
+type IngestOutcome = 'posted' | 'review' | 'repeated' | 'ignored';
+
+type TransferPeer =
+  | { kind: 'linked'; entryId: string }
+  | { kind: 'entry'; entryId: string; suggestionId: string; fingerprint: string; accountId: string; accountName: string };
 
 @Injectable()
 export class AutomationService {
@@ -30,7 +40,7 @@ export class AutomationService {
   ) {}
 
   /** What you chose for the same description before, else a keyword rule. */
-  async categorize(description: string, moneyIn: boolean) {
+  async categorize(description: string, moneyIn: boolean, context = description) {
     const type = moneyIn ? 'INCOME' : 'EXPENSE';
     const wanted = normalize(description);
     if (wanted) {
@@ -40,12 +50,14 @@ export class AutomationService {
         orderBy: [{ occurredOn: 'desc' }, { postedAt: 'desc' }],
         take: 500,
       });
-      const match = recent.find((e) => normalize(e.description) === wanted
-        || (e.counterparty && wanted.includes(normalize(e.counterparty.name))));
+      const match = recent.find((e) => {
+        const counterparty = e.counterparty ? normalize(e.counterparty.name) : '';
+        return normalize(e.description) === wanted || Boolean(counterparty && wanted.includes(counterparty));
+      });
       const line = match?.lines.find((l) => l.account.type === type && !l.account.archivedAt);
       if (line) return { categoryId: line.account.id, reason: 'As last time' };
     }
-    const name = keywordCategory(description, moneyIn);
+    const name = keywordCategory(context || description, moneyIn);
     const account = name ? await this.db.ledgerAccount.findUnique({ where: { type_name: { type, name } } }) : null;
     return account && !account.archivedAt ? { categoryId: account.id, reason: 'Guessed from the words' } : null;
   }
@@ -61,27 +73,313 @@ export class AutomationService {
   }
 
   async notifications(input: NotificationsInput) {
-    let added = 0, repeated = 0, ignored = 0;
-    for (const item of input.items) {
-      const message = parseMessage(item.title, item.text);
-      // Codes and passwords are dropped here and never stored.
-      if ('ignored' in message) { ignored++; continue; }
-      const guess = await this.categorize(message.description, message.moneyIn);
-      const { created } = await this.add({
-        source: 'NOTIFICATION',
-        fingerprint: sha(`${item.app}|${message.detail}|${item.postedAt.slice(0, 16)}`),
-        moneyIn: message.moneyIn,
-        amount: message.amount,
-        occurredOn: toDate(todayInKarachi(new Date(item.postedAt))),
-        description: message.description,
-        detail: message.detail,
-        accountId: item.accountId,
-        categoryId: guess?.categoryId,
+    const result = { posted: 0, review: 0, repeated: 0, ignored: 0 };
+    for (const item of input.items) result[await this.ingest(item)]++;
+    return result;
+  }
+
+  private async ingest(item: NotificationItem): Promise<IngestOutcome> {
+    const analysis = analyzeNotification(item.title, item.text);
+    if ('ignored' in analysis) return 'ignored';
+
+    const source = sourceForPackage(item.app);
+    const postedAt = new Date(item.postedAt);
+    const occurredOn = todayInKarachi(postedAt);
+    // Messages share one package, so keep different senders apart in the fingerprint.
+    const sourceId = source
+      ? (source.id === 'SMS' ? `SMS:${normalize(mask(item.title)).slice(0, 40)}` : source.id)
+      : `app:${item.app}`;
+    const parsed = 'review' in analysis ? null : analysis;
+    const review = 'review' in analysis ? analysis : null;
+    const fingerprint = parsed
+      ? notificationFingerprint(sourceId, parsed, postedAt)
+      : sha(`review|${sourceId}|${review!.detail}|${Math.floor(postedAt.getTime() / BUCKET_MS)}`);
+    const moneyIn = parsed ? parsed.moneyIn : (review!.moneyIn ?? false);
+    const description = parsed ? parsed.description : review!.description;
+    const detail = parsed ? parsed.detail : review!.detail;
+    const amount = parsed ? parsed.amount : review!.amount;
+    const account = await this.captureAccount(item.accountId, moneyIn);
+    const guess = await this.categorize(description, moneyIn, detail);
+
+    let suggestion;
+    try {
+      suggestion = await this.db.suggestion.create({
+        data: {
+          source: 'NOTIFICATION',
+          fingerprint,
+          moneyIn,
+          ...(amount && { amount }),
+          occurredOn: toDate(occurredOn),
+          description: description.slice(0, 200),
+          detail: detail.slice(0, 300),
+          accountId: account?.id ?? null,
+          categoryId: guess?.categoryId ?? null,
+          notifiedAt: postedAt,
+        },
       });
-      if (created) added++;
-      else repeated++;
+    } catch (e) {
+      if (isUniqueViolation(e)) return 'repeated';
+      throw e;
     }
-    return { added, repeated, ignored };
+
+    // An unknown app, a message the parser could not read with certainty, or an unusable
+    // account mapping is kept in Review Inbox. Nothing is posted from it automatically.
+    if (!parsed || !source || !account) return 'review';
+
+    try {
+      await this.autoPost(suggestion.id, item, parsed, account.id, postedAt, occurredOn, fingerprint);
+      return 'posted';
+    } catch (e) {
+      // A stale account or category, or a race with a pairing, leaves the item for the owner to review.
+      if (e instanceof BadRequestException || e instanceof ConflictException) return 'review';
+      throw e;
+    }
+  }
+
+  /** The mapped account must exist, be active and be usable for this direction on the balance sheet. */
+  private async captureAccount(accountId: string | undefined, moneyIn: boolean) {
+    if (!accountId) return null;
+    const account = await this.db.ledgerAccount.findUnique({
+      where: { id: accountId },
+      select: { id: true, type: true, kind: true, archivedAt: true },
+    });
+    if (!account || account.kind === 'SYSTEM' || account.archivedAt) return null;
+    if (account.type !== 'ASSET' && account.type !== 'LIABILITY') return null;
+    if (moneyIn && account.type !== 'ASSET') return null;
+    return account;
+  }
+
+  private async autoPost(
+    suggestionId: string,
+    item: NotificationItem,
+    parsed: ParsedNotification,
+    accountId: string,
+    postedAt: Date,
+    occurredOn: string,
+    fingerprint: string,
+  ) {
+    const peer = await this.findTransferPeer({
+      amount: parsed.amount,
+      direction: parsed.direction,
+      accountId,
+      postedAt,
+      fingerprint,
+    });
+
+    if (peer?.kind === 'linked') {
+      await this.db.suggestion.update({
+        where: { id: suggestionId },
+        data: { status: 'CONFIRMED', entryId: peer.entryId, categoryId: null },
+      });
+      return;
+    }
+
+    if (peer?.kind === 'entry') {
+      const fromAccountId = parsed.direction === 'debit' ? accountId : peer.accountId;
+      const toAccountId = parsed.direction === 'credit' ? accountId : peer.accountId;
+      const current = await this.db.ledgerAccount.findUnique({ where: { id: accountId }, select: { name: true } });
+      if (current) {
+        const fromName = parsed.direction === 'debit' ? current.name : peer.accountName;
+        const toName = parsed.direction === 'credit' ? current.name : peer.accountName;
+        const key = `transfer:${[peer.fingerprint, fingerprint].sort().join(':')}`;
+        try {
+          const replaced = await this.ledger.replaceWithTransfer(
+            {
+              previousEntryId: peer.entryId,
+              fromAccountId,
+              toAccountId,
+              amount: parsed.amount,
+              occurredOn,
+              description: `Transfer: ${fromName} → ${toName}`,
+            },
+            key,
+            async (tx, entryId) => {
+              await tx.suggestion.update({
+                where: { id: suggestionId },
+                data: { status: 'CONFIRMED', entryId, categoryId: null },
+              });
+              await tx.suggestion.update({
+                where: { id: peer.suggestionId },
+                data: { entryId, categoryId: null, toAccountId: null },
+              });
+            },
+          );
+          if (!replaced.created) {
+            await this.db.suggestion.updateMany({
+              where: { id: suggestionId, status: 'PENDING' },
+              data: { status: 'CONFIRMED', entryId: replaced.entry.id, categoryId: null },
+            });
+            await this.db.suggestion.updateMany({
+              where: { id: peer.suggestionId },
+              data: { entryId: replaced.entry.id, categoryId: null, toAccountId: null },
+            });
+          }
+          return;
+        } catch (e) {
+          if (!(e instanceof BadRequestException || e instanceof ConflictException)) throw e;
+        }
+      }
+    }
+
+    if (parsed.selfTransferHint) {
+      const other = await this.resolveOtherAccount(accountId, `${item.title} ${item.text}`);
+      if (other) {
+        const fromAccountId = parsed.direction === 'debit' ? accountId : other.id;
+        const toAccountId = parsed.direction === 'credit' ? accountId : other.id;
+        const { entry, created } = await this.ledger.postTracked(`notify:${fingerprint}`, { fingerprint }, async (tx) => {
+          const from = await this.ledger.account(tx, fromAccountId);
+          const to = await this.ledger.account(tx, toAccountId);
+          return {
+            type: 'TRANSFER' as const,
+            occurredOn,
+            description: `Transfer: ${from.name} → ${to.name}`,
+            lines: rules.transferLines(from, to, parsed.amount),
+            after: async (entryId) => {
+              await tx.suggestion.update({
+                where: { id: suggestionId },
+                data: { status: 'CONFIRMED', entryId, categoryId: null },
+              });
+            },
+          };
+        });
+        if (!created) {
+          await this.db.suggestion.updateMany({
+            where: { id: suggestionId, status: 'PENDING' },
+            data: { status: 'CONFIRMED', entryId: entry.id, categoryId: null },
+          });
+        }
+        return;
+      }
+    }
+
+    const moneyIn = parsed.moneyIn;
+    const type = moneyIn ? 'INCOME' : 'EXPENSE';
+    const guess = await this.categorize(parsed.description, moneyIn, parsed.detail);
+    const { entry, created } = await this.ledger.postTracked(`notify:${fingerprint}`, { fingerprint }, async (tx) => {
+      const account = await this.ledger.account(tx, accountId);
+      let category: Awaited<ReturnType<LedgerService['category']>> | null = null;
+      if (guess?.categoryId) {
+        const found = await tx.ledgerAccount.findUnique({ where: { id: guess.categoryId } });
+        if (found && !found.archivedAt && found.kind !== 'SYSTEM' && found.type === type) category = found;
+      }
+      if (!category) category = await this.ledger.category(tx, type, 'Uncategorized');
+      const lines = moneyIn
+        ? rules.incomeLines(account, category, parsed.amount)
+        : rules.expenseLines(account, category, parsed.amount);
+      let counterpartyId: string | undefined;
+      if (parsed.counterparty) {
+        const person = await tx.counterparty.upsert({
+          where: { name: parsed.counterparty },
+          create: { name: parsed.counterparty },
+          update: {},
+        });
+        counterpartyId = person.id;
+      }
+      return {
+        type,
+        occurredOn,
+        description: parsed.description,
+        counterpartyId,
+        lines,
+        after: async (entryId) => {
+          await tx.suggestion.update({
+            where: { id: suggestionId },
+            data: { status: 'CONFIRMED', entryId, categoryId: category.id },
+          });
+        },
+      };
+    });
+    if (!created) {
+      await this.db.suggestion.updateMany({
+        where: { id: suggestionId, status: 'PENDING' },
+        data: { status: 'CONFIRMED', entryId: entry.id },
+      });
+    }
+  }
+
+  /** Finds the other side of a transfer within five minutes: either an entry to replace or a linked transfer. */
+  private async findTransferPeer(input: {
+    amount: string;
+    direction: 'debit' | 'credit';
+    accountId: string;
+    postedAt: Date;
+    fingerprint: string;
+  }): Promise<TransferPeer | null> {
+    const amount = new Prisma.Decimal(input.amount);
+    const rows = await this.db.suggestion.findMany({
+      where: {
+        source: 'NOTIFICATION',
+        status: 'CONFIRMED',
+        entryId: { not: null },
+        fingerprint: { not: input.fingerprint },
+        accountId: { not: null },
+        moneyIn: input.direction === 'debit',
+        amount,
+        notifiedAt: {
+          gte: new Date(input.postedAt.getTime() - PAIR_WINDOW_MS),
+          lte: new Date(input.postedAt.getTime() + PAIR_WINDOW_MS),
+        },
+      },
+      orderBy: { notifiedAt: 'desc' },
+      take: 10,
+    });
+    for (const row of rows) {
+      if (!row.entryId || !row.accountId || row.accountId === input.accountId) continue;
+      const entry = await this.db.journalEntry.findUnique({
+        where: { id: row.entryId },
+        include: {
+          reversedBy: { select: { id: true } },
+          lines: { include: { account: { select: { id: true, name: true, type: true, archivedAt: true } } } },
+        },
+      });
+      if (!entry || entry.reversedBy) continue;
+
+      if (entry.type === 'TRANSFER') {
+        const debitSide = entry.lines.find((l) => l.side === 'DEBIT' && (l.account.type === 'ASSET' || l.account.type === 'LIABILITY'));
+        const creditSide = entry.lines.find((l) => l.side === 'CREDIT' && (l.account.type === 'ASSET' || l.account.type === 'LIABILITY'));
+        if (!debitSide || !creditSide) continue;
+        // In a transfer the destination account is debited and the source account is credited.
+        const expectedCurrent = input.direction === 'credit' ? debitSide.accountId : creditSide.accountId;
+        const expectedPeer = input.direction === 'credit' ? creditSide.accountId : debitSide.accountId;
+        if (expectedCurrent === input.accountId && expectedPeer === row.accountId
+          && debitSide.amount.equals(amount) && creditSide.amount.equals(amount)) {
+          return { kind: 'linked', entryId: entry.id };
+        }
+        continue;
+      }
+
+      const expectedType = input.direction === 'debit' ? 'INCOME' : 'EXPENSE';
+      if (entry.type !== expectedType) continue;
+      const expectedSide = expectedType === 'INCOME' ? 'DEBIT' : 'CREDIT';
+      const own = entry.lines.find((l) => l.accountId === row.accountId && l.side === expectedSide
+        && (l.account.type === 'ASSET' || l.account.type === 'LIABILITY'));
+      if (!own || !own.amount.equals(amount) || own.account.archivedAt) continue;
+      return {
+        kind: 'entry',
+        entryId: entry.id,
+        suggestionId: row.id,
+        fingerprint: row.fingerprint,
+        accountId: row.accountId,
+        accountName: own.account.name,
+      };
+    }
+    return null;
+  }
+
+  /** Another one of your accounts whose name is mentioned in a self-transfer alert. */
+  private async resolveOtherAccount(accountId: string, text: string) {
+    const accounts = await this.db.ledgerAccount.findMany({
+      where: { id: { not: accountId }, archivedAt: null, kind: { not: 'SYSTEM' }, type: { in: ['ASSET', 'LIABILITY'] } },
+      select: { id: true, name: true },
+    });
+    const haystack = ` ${normalize(text)} `;
+    let best: { id: string; name: string } | null = null;
+    for (const account of accounts) {
+      const name = normalize(account.name);
+      if (name.length < 3 || !haystack.includes(` ${name} `)) continue;
+      if (!best || name.length > normalize(best.name).length) best = account;
+    }
+    return best;
   }
 
   async receipt(input: ReceiptInput) {
@@ -156,6 +454,12 @@ export class AutomationService {
   }
 }
 
+/** Bank ref ID when present, otherwise the source, direction, amount and minute bucket. */
+export function notificationFingerprint(sourceId: string, parsed: ParsedNotification, postedAt: Date) {
+  if (parsed.refId) return sha(`ref|${sourceId}|${parsed.refId.trim().toUpperCase()}`);
+  return sha(`txn|${sourceId}|${parsed.direction}|${parsed.amount}|${Math.floor(postedAt.getTime() / BUCKET_MS)}`);
+}
+
 @Controller()
 export class AutomationController {
   constructor(
@@ -170,6 +474,7 @@ export class AutomationController {
   }
 
   @Post('suggestions/notifications')
+  @DeviceTokenAllowed()
   notifications(@Body(new ZodPipe(notificationsSchema)) body: NotificationsInput) {
     return this.automation.notifications(body);
   }

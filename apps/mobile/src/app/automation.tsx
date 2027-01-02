@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { AppState, Switch } from 'react-native';
 import MoneyCapture from '../../modules/money-capture';
 import { moneyAccounts } from '../features/options';
+import { pushNativeCapture } from '../lib/capture-config';
 import { useRefs } from '../lib/queries';
 import { setReminders } from '../lib/reminders';
 import { secureJson } from '../lib/session';
@@ -41,14 +42,14 @@ export default function Automation() {
     MoneyCapture?.setAllowedApps(next);
     setAllowed(next);
     const label = apps.find((a) => a.app === app)?.label ?? app;
-    if (on) toast.info(`${label} added`, 'Only messages that mention money wait for your review.');
+    if (on) toast.info(`${label} added`, 'Matching payment messages post automatically. Unclear ones go to Review inbox.');
     else toast.info(`${label} removed`, 'Its notifications are ignored again.');
   };
 
   const setAccount = (app: string, accountId: string) => {
     const next = { ...accounts, [app]: accountId };
     setAccounts(next);
-    void secureJson.set('captureAccounts', next);
+    void secureJson.set('captureAccounts', next).then(() => pushNativeCapture());
   };
 
   const changeReminders = (v: boolean) => {
@@ -62,7 +63,7 @@ export default function Automation() {
 
   return (
     <Screen>
-      <Caption>Automation stays on this phone. Nothing is posted without your confirmation.</Caption>
+      <Caption>Bank and wallet alerts from apps you choose post automatically. Unclear alerts wait in Review inbox.</Caption>
       <Card>
         <Row
           leading={<IconBadge name="alarm-outline" tone="accent" size={36} />}
@@ -81,13 +82,14 @@ export default function Automation() {
       </Card>
 
       <Card>
-        <SectionHeader title="Payment notifications" detail="Suggestions from bank or wallet alerts" />
+        <SectionHeader title="Payment notifications" detail="Automatic posting from bank or wallet alerts" />
         {!MoneyCapture && <Body muted>This needs the installed APK.</Body>}
         {MoneyCapture && (
           <>
             <Body muted>
-              Android lets the app see all notifications once you allow this. It keeps only messages that mention money, from apps you
-              switch on below, and drops codes and PINs. They wait for your review; nothing is recorded by itself.
+              Android lets the app see all notifications once you allow this. Matching messages from the apps you switch on below are
+              posted straight away, even when this app is closed. Codes and PINs are dropped, account numbers are masked, and alerts
+              the server cannot read go to Review inbox.
             </Body>
             <Row
               leading={<IconBadge name="shield-checkmark-outline" tone={granted ? 'accent' : 'warn'} size={34} />}

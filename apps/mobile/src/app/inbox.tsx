@@ -143,7 +143,7 @@ export default function Inbox() {
 
   return (
     <Screen onRefresh={() => void syncCaptured().then(() => Promise.all([pending.refetch(), hints.refetch()]))} refreshing={pending.isRefetching}>
-      <Caption>Captured items are only suggestions. Nothing posts until you confirm it.</Caption>
+      <Caption>Unclear alerts, receipts and assistant proposals wait here. Nothing from this list posts until you confirm it.</Caption>
       <View style={styles.tileRow}>
         <ActionTile icon="camera-outline" label="Scan a receipt" detail="Use the camera" tone="accent" onPress={() => (scanning ? undefined : void scan(true))} />
         <ActionTile icon="image-outline" label="Receipt photo" detail="Choose from gallery" onPress={() => (scanning ? undefined : void scan(false))} />
@@ -154,7 +154,7 @@ export default function Inbox() {
       <Status loading={pending.isLoading} error={pending.error} onRetry={() => void pending.refetch()} />
       {pending.data?.map((s) => <Item key={s.id} item={s} />)}
       {pending.data && !pending.data.length && (
-        <EmptyState icon="checkmark-done-outline" title="Nothing is waiting for review" message="New receipt scans and notification suggestions will appear here." />
+        <EmptyState icon="checkmark-done-outline" title="Nothing is waiting for review" message="Unclear notifications and new receipt scans will appear here." />
       )}
 
       {hasHints && h && <SectionHeader title="Worth a look" detail="Patterns spotted in your records" />}

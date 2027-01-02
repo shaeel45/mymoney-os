@@ -204,6 +204,7 @@ export const assistantSchema = z.strictObject({
   messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(8000) })).min(1).max(20),
 }).refine((v) => v.messages[v.messages.length - 1].role === 'user', { message: 'The last message must be yours' });
 
+export type DeviceTokenInput = z.infer<typeof deviceTokenSchema>;
 export type NotificationsInput = z.infer<typeof notificationsSchema>;
 export type ReceiptInput = z.infer<typeof receiptSchema>;
 export type ConfirmSuggestion = z.infer<typeof confirmSuggestionSchema>;
@@ -231,6 +232,9 @@ export const createCategorySchema = z.strictObject({
 
 export const loginSchema = z.strictObject({ email: z.email(), password: z.string().min(1).max(200) });
 export const refreshSchema = z.strictObject({ refreshToken: z.string().min(20).max(200) });
+export const deviceTokenSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80).optional(),
+});
 
 export type CreateTransaction = z.infer<typeof createTransactionSchema>;
 export type ReverseTransaction = z.infer<typeof reverseTransactionSchema>;

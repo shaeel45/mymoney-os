@@ -26,6 +26,12 @@ const balance = async (name: string): Promise<string> => {
 };
 const netWorth = async (): Promise<string> => (await get('/accounts/summary').expect(200)).body.netWorth;
 const login = async () => (await http().post('/v1/auth/login').send({ email, password }).expect(200)).body;
+const ignoredAlert = {
+  app: 'com.nayapay.app',
+  title: 'NayaPay',
+  text: 'Your OTP for Rs 750 is 123456',
+  postedAt: '2016-03-01T07:00:00.000Z',
+};
 
 beforeAll(async () => {
   process.env.DATABASE_URL = process.env.TEST_APP_URL;
@@ -67,18 +73,54 @@ describe('access control', () => {
 
   it('health is public', () => http().get('/v1/health').expect(200));
 
+  it('issues device tokens for notifications only, and stores only their hash', async () => {
+    await http().post('/v1/auth/device-token').send({ name: 'Test phone' }).expect(401);
+    const made = (await http().post('/v1/auth/device-token').auth(token, { type: 'bearer' }).send({ name: 'Test phone' }).expect(200)).body;
+    expect(made).toMatchObject({ name: 'Test phone' });
+    expect(made.id).toBeTruthy();
+    expect(made.createdAt).toBeTruthy();
+    expect(made.token).toMatch(/^mmdt_[A-Za-z0-9_-]{40,}$/);
+
+    const stored = await owner.query('SELECT "tokenHash" FROM app."DeviceToken" WHERE "id" = $1', [made.id]);
+    expect(stored.rows).toHaveLength(1);
+    expect(stored.rows[0].tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored.rows[0].tokenHash).not.toContain(made.token);
+
+    const sent = await http().post('/v1/suggestions/notifications')
+      .auth(made.token, { type: 'bearer' }).send({ items: [ignoredAlert] }).expect(201);
+    expect(sent.body).toEqual({ posted: 0, review: 0, repeated: 0, ignored: 1 });
+
+    await http().get('/v1/accounts').auth(made.token, { type: 'bearer' }).expect(401);
+    await http().get('/v1/suggestions').auth(made.token, { type: 'bearer' }).expect(401);
+    await http().post('/v1/transactions').auth(made.token, { type: 'bearer' }).send({}).expect(401);
+    await http().post('/v1/auth/device-token').auth(made.token, { type: 'bearer' }).send({}).expect(401);
+    await http().post('/v1/auth/logout').auth(made.token, { type: 'bearer' }).expect(401);
+  });
+
   it('rotates refresh tokens and ends the session family on reuse', async () => {
     const first = await login();
+    const device = (await http().post('/v1/auth/device-token')
+      .auth(first.accessToken, { type: 'bearer' }).send({ name: 'Refresh phone' }).expect(200)).body;
     const second = (await http().post('/v1/auth/refresh').send({ refreshToken: first.refreshToken }).expect(200)).body;
+    await http().post('/v1/suggestions/notifications')
+      .auth(device.token, { type: 'bearer' }).send({ items: [ignoredAlert] }).expect(201);
     await http().post('/v1/auth/refresh').send({ refreshToken: first.refreshToken }).expect(401);
     await http().post('/v1/auth/refresh').send({ refreshToken: second.refreshToken }).expect(401);
     await http().get('/v1/accounts').auth(second.accessToken, { type: 'bearer' }).expect(401);
+    await http().post('/v1/suggestions/notifications')
+      .auth(device.token, { type: 'bearer' }).send({ items: [ignoredAlert] }).expect(401);
   });
 
   it('logout ends the session at once', async () => {
     const other = await login();
+    const device = (await http().post('/v1/auth/device-token')
+      .auth(other.accessToken, { type: 'bearer' }).send({ name: 'Logout phone' }).expect(200)).body;
+    await http().post('/v1/suggestions/notifications')
+      .auth(device.token, { type: 'bearer' }).send({ items: [ignoredAlert] }).expect(201);
     await http().post('/v1/auth/logout').auth(other.accessToken, { type: 'bearer' }).expect(204);
     await http().get('/v1/accounts').auth(other.accessToken, { type: 'bearer' }).expect(401);
+    await http().post('/v1/suggestions/notifications')
+      .auth(device.token, { type: 'bearer' }).send({ items: [ignoredAlert] }).expect(401);
     await get('/accounts').expect(200);
   });
 });
@@ -855,20 +897,26 @@ describe('statement imports', () => {
 
 describe('automation', () => {
   let wallet = '';
+  let naya = '';
+  let ubl = '';
   const confirm = (id: string, body: object, key?: string) => send(`/suggestions/${id}/confirm`, body, key);
   const pending = async () => (await get('/suggestions').expect(200)).body;
   const count = async () => Number((await owner.query('SELECT count(*) FROM app."JournalEntry"')).rows[0].count);
-  const item = (text: string, extra: object = {}) => ({ app: 'com.bank', title: 'Bank', text, postedAt: '2016-03-05T07:00:00.000Z', ...extra });
+  const entriesOn = async (date: string) =>
+    (await get(`/transactions?from=${date}&to=${date}&limit=100`).expect(200)).body.items;
+  const item = (text: string, extra: object = {}) => ({ app: 'app.com.brd', title: 'UBL Digital', text, postedAt: '2016-03-05T07:00:00.000Z', ...extra });
 
   beforeAll(async () => {
     wallet = (await send('/accounts', { name: 'Auto wallet', kind: 'WALLET' }).expect(201)).body.id;
+    naya = (await send('/accounts', { name: 'Auto NayaPay', kind: 'WALLET' }).expect(201)).body.id;
+    ubl = (await send('/accounts', { name: 'Auto UBL', kind: 'BANK' }).expect(201)).body.id;
   });
 
-  it('holds messages for review, without posting or keeping codes', async () => {
+  it('sends unreadable alerts to Review inbox, without posting or keeping codes', async () => {
     const before = await count();
-    const items = [item('Rs 450 paid at Careem', { accountId: wallet }), item('Your OTP for Rs 9 is 998877')];
-    expect((await send('/suggestions/notifications', { items }).expect(201)).body).toEqual({ added: 1, repeated: 0, ignored: 1 });
-    expect((await send('/suggestions/notifications', { items }).expect(201)).body).toEqual({ added: 0, repeated: 1, ignored: 1 });
+    const items = [item('PKR 450 at Careem', { accountId: wallet }), item('Your OTP for Rs 9 is 998877')];
+    expect((await send('/suggestions/notifications', { items }).expect(201)).body).toEqual({ posted: 0, review: 1, repeated: 0, ignored: 1 });
+    expect((await send('/suggestions/notifications', { items }).expect(201)).body).toEqual({ posted: 0, review: 0, repeated: 1, ignored: 1 });
     expect(await count()).toBe(before);
     const rows = await pending();
     expect(rows).toHaveLength(1);
@@ -893,6 +941,136 @@ describe('automation', () => {
     expect((await pending())[0].possibleDuplicate).toContain('Careem');
     await send(`/suggestions/${made.id}/reject`, {}).expect(204);
     await send(`/suggestions/${made.id}/reject`, {}).expect(409);
+  });
+
+  it('auto-posts an external credit and merchant debits, using rules then Uncategorized', async () => {
+    const before = await count();
+    const body = (await send('/suggestions/notifications', {
+      items: [
+        item('You have received Rs. 1500 from Ali Raza. New balance is Rs 3,000', {
+          app: 'pk.com.telenor.phoenix', title: 'Easypaisa', accountId: naya, postedAt: '2016-04-10T07:00:00.000Z',
+        }),
+        item('PKR 2,500.00 debited from your account 0123456789012 at KFC Clifton on 05-01-2027. Avl Bal PKR 90,000.00', {
+          accountId: ubl, postedAt: '2016-04-10T07:01:00.000Z',
+        }),
+        item('PKR 200.00 debited from your account at Zara Clifton on 05-01-2027', {
+          accountId: ubl, postedAt: '2016-04-10T07:02:00.000Z',
+        }),
+      ],
+    }).expect(201)).body;
+    expect(body).toEqual({ posted: 3, review: 0, repeated: 0, ignored: 0 });
+    expect(await count()).toBe(before + 3);
+    expect(await pending()).toHaveLength(0);
+    expect(await balance('Auto NayaPay')).toBe('1500.00');
+    expect(await balance('Auto UBL')).toBe('-2700.00');
+
+    const entries = await entriesOn('2016-04-10');
+    const income = entries.find((e: { type: string }) => e.type === 'INCOME');
+    expect(income).toMatchObject({ description: 'From Ali Raza', counterparty: 'Ali Raza', occurredOn: '2016-04-10' });
+    expect(income.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: naya, accountName: 'Auto NayaPay', side: 'DEBIT', amount: '1500.00' }),
+      expect.objectContaining({ accountName: 'Uncategorized', side: 'CREDIT', amount: '1500.00' }),
+    ]));
+
+    const merchant = entries.find((e: { description: string }) => e.description === 'To KFC Clifton');
+    expect(merchant).toMatchObject({ type: 'EXPENSE', counterparty: 'KFC Clifton' });
+    expect(merchant.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: ubl, accountName: 'Auto UBL', side: 'CREDIT', amount: '2500.00' }),
+      expect.objectContaining({ accountId: ids.Food, accountName: 'Food', side: 'DEBIT', amount: '2500.00' }),
+    ]));
+
+    const fallback = entries.find((e: { description: string }) => e.description === 'To Zara Clifton');
+    expect(fallback).toMatchObject({ type: 'EXPENSE', counterparty: 'Zara Clifton' });
+    expect(fallback.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: ubl, accountName: 'Auto UBL', side: 'CREDIT', amount: '200.00' }),
+      expect.objectContaining({ accountName: 'Uncategorized', side: 'DEBIT', amount: '200.00' }),
+    ]));
+  });
+
+  it('pairs a NayaPay debit and UBL credit into one transfer', async () => {
+    const debit = item('Rs 5,000.00 debited from your NayaPay account.', {
+      app: 'com.nayapay.app', title: 'NayaPay', accountId: naya, postedAt: '2016-04-11T08:00:00.000Z',
+    });
+    const credit = (postedAt: string) => item('Rs 5,000.00 credited to your UBL account from NayaPay.', {
+      accountId: ubl, postedAt,
+    });
+
+    expect((await send('/suggestions/notifications', { items: [debit] }).expect(201)).body)
+      .toEqual({ posted: 1, review: 0, repeated: 0, ignored: 0 });
+    expect(await balance('Auto NayaPay')).toBe('-3500.00');
+    expect((await send('/suggestions/notifications', { items: [credit('2016-04-11T08:01:00.000Z')] }).expect(201)).body)
+      .toEqual({ posted: 1, review: 0, repeated: 0, ignored: 0 });
+    expect(await balance('Auto NayaPay')).toBe('-3500.00');
+    expect(await balance('Auto UBL')).toBe('2300.00');
+    expect(await pending()).toHaveLength(0);
+
+    const entries = await entriesOn('2016-04-11');
+    const transfers = entries.filter((e: { type: string }) => e.type === 'TRANSFER');
+    expect(transfers).toHaveLength(1);
+    const transfer = transfers[0];
+    expect(transfer).toMatchObject({ occurredOn: '2016-04-11', description: 'Transfer: Auto NayaPay → Auto UBL' });
+    expect(transfer.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: naya, accountName: 'Auto NayaPay', side: 'CREDIT', amount: '5000.00' }),
+      expect.objectContaining({ accountId: ubl, accountName: 'Auto UBL', side: 'DEBIT', amount: '5000.00' }),
+    ]));
+    const original = entries.find((e: { type: string; description: string }) => e.type === 'EXPENSE' && e.description === 'NayaPay');
+    expect(original.reversedById).toBeTruthy();
+    expect(entries.find((e: { reversalOfId: string | null }) => e.reversalOfId === original.id))
+      .toMatchObject({ type: 'REVERSAL', description: 'Reversal: paired as a transfer' });
+
+    const linked = await owner.query('SELECT "status", "entryId" FROM app."Suggestion" WHERE "entryId" = $1', [transfer.id]);
+    expect(linked.rows).toHaveLength(2);
+    expect(linked.rows.every((r) => r.status === 'CONFIRMED' && r.entryId === transfer.id)).toBe(true);
+
+    // A later alert for the same movement links to the existing transfer instead of posting again.
+    expect((await send('/suggestions/notifications', { items: [credit('2016-04-11T08:02:30.000Z')] }).expect(201)).body)
+      .toEqual({ posted: 1, review: 0, repeated: 0, ignored: 0 });
+    expect((await entriesOn('2016-04-11')).filter((e: { type: string }) => e.type === 'TRANSFER')).toHaveLength(1);
+    expect(await balance('Auto NayaPay')).toBe('-3500.00');
+    expect(await balance('Auto UBL')).toBe('2300.00');
+  });
+
+  it('suppresses duplicate alerts by bank reference and by minute bucket', async () => {
+    const before = await count();
+    const withRef = (postedAt: string) => item('You have received Rs. 1,000 from Sana. Ref: EP-12345678. New balance is Rs 4,000', {
+      app: 'pk.com.telenor.phoenix', title: 'Easypaisa', accountId: naya, postedAt,
+    });
+    expect((await send('/suggestions/notifications', { items: [withRef('2016-04-12T09:00:00.000Z')] }).expect(201)).body)
+      .toEqual({ posted: 1, review: 0, repeated: 0, ignored: 0 });
+    expect(await count()).toBe(before + 1);
+    expect((await send('/suggestions/notifications', { items: [withRef('2016-04-12T09:10:00.000Z')] }).expect(201)).body)
+      .toEqual({ posted: 0, review: 0, repeated: 1, ignored: 0 });
+    expect(await count()).toBe(before + 1);
+
+    const noRef = (postedAt: string) => item('You have received Rs. 300 from Sana. New balance is Rs 4,300', {
+      app: 'pk.com.telenor.phoenix', title: 'Easypaisa', accountId: naya, postedAt,
+    });
+    expect((await send('/suggestions/notifications', { items: [noRef('2016-04-12T09:20:00.000Z')] }).expect(201)).body)
+      .toEqual({ posted: 1, review: 0, repeated: 0, ignored: 0 });
+    expect(await count()).toBe(before + 2);
+    expect((await send('/suggestions/notifications', { items: [noRef('2016-04-12T09:20:45.000Z')] }).expect(201)).body)
+      .toEqual({ posted: 0, review: 0, repeated: 1, ignored: 0 });
+    expect(await count()).toBe(before + 2);
+    expect(await balance('Auto NayaPay')).toBe('-2200.00');
+    expect(await pending()).toHaveLength(0);
+  });
+
+  it('keeps alerts from an unknown app for review', async () => {
+    const before = await count();
+    const body = (await send('/suggestions/notifications', {
+      items: [item('Rs 300 debited from your account at Zara Clifton', {
+        app: 'com.example.unknown', title: 'Shop', accountId: wallet, postedAt: '2016-04-13T07:00:00.000Z',
+      })],
+    }).expect(201)).body;
+    expect(body).toEqual({ posted: 0, review: 1, repeated: 0, ignored: 0 });
+    expect(await count()).toBe(before);
+    const rows = await pending();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      amount: '300.00', moneyIn: false, accountId: wallet, occurredOn: '2016-04-13', description: 'To Zara Clifton',
+    });
+    await send(`/suggestions/${rows[0].id}/reject`, {}).expect(204);
+    expect(await pending()).toHaveLength(0);
   });
 
   it('suggests monthly bills and combines a two-sided transfer', async () => {

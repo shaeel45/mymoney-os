@@ -1,17 +1,30 @@
 import MoneyCapture from '../../modules/money-capture';
 import { toBatches } from '../features/capture';
-import { api, queryClient } from './client';
+import { api, ensureDeviceToken, queryClient } from './client';
+import { pushNativeCapture } from './capture-config';
 import { secureJson, useSession } from './session';
 
 let running: Promise<void> | null = null;
 
-/** Sends waiting notifications to your server, and removes each group only after it was accepted. */
+/**
+ * Gives the native listener its token and account map so new alerts post straight to the API.
+ * Older builds without native upload fall back to sending waiting alerts through the app.
+ */
 export function syncCaptured(): Promise<void> {
   running ??= (async () => {
     if (!MoneyCapture || !useSession.getState().tokens) return;
+    const accounts = (await secureJson.get<Record<string, string>>('captureAccounts')) ?? {};
+    const deviceToken = await ensureDeviceToken();
+    const { baseUrl } = useSession.getState();
+    if (typeof MoneyCapture.configure === 'function' && deviceToken) {
+      await pushNativeCapture();
+      if (baseUrl.startsWith('https://')) {
+        await queryClient.invalidateQueries();
+        return;
+      }
+    }
     const messages = MoneyCapture.getCaptured();
     if (!messages.length) return;
-    const accounts = (await secureJson.get<Record<string, string>>('captureAccounts')) ?? {};
     for (const batch of toBatches(messages, accounts)) {
       await api('POST', '/suggestions/notifications', { body: { items: batch.map((b) => b.body) } });
       MoneyCapture.removeCaptured(batch.map((b) => b.id));

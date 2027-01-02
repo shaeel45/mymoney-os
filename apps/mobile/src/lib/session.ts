@@ -9,6 +9,7 @@ interface Saved {
   baseUrl: string;
   email: string;
   tokens: Tokens | null;
+  deviceToken: string | null;
   lockEnabled: boolean;
   lastUsed: { accountId?: string; expense?: string; income?: string };
 }
@@ -21,7 +22,7 @@ interface Session extends Saved {
   setLocked(locked: boolean): void;
 }
 
-const EMPTY: Saved = { baseUrl: '', email: '', tokens: null, lockEnabled: true, lastUsed: {} };
+const EMPTY: Saved = { baseUrl: '', email: '', tokens: null, deviceToken: null, lockEnabled: true, lastUsed: {} };
 
 export const useSession = create<Session>((set, get) => ({
   ...EMPTY,
@@ -33,8 +34,8 @@ export const useSession = create<Session>((set, get) => ({
   },
   async update(patch) {
     set(patch);
-    const { baseUrl, email, tokens, lockEnabled, lastUsed } = get();
-    await secureJson.set('session', { baseUrl, email, tokens, lockEnabled, lastUsed });
+    const { baseUrl, email, tokens, deviceToken, lockEnabled, lastUsed } = get();
+    await secureJson.set('session', { baseUrl, email, tokens, deviceToken, lockEnabled, lastUsed });
   },
   setLocked: (locked) => set({ locked }),
 }));

@@ -1,5 +1,6 @@
 SELECT 'users ' || count(*) FROM "app"."User";
 SELECT 'sessions ' || count(*) FROM "app"."Session";
+SELECT 'deviceTokens ' || count(*) FROM "app"."DeviceToken";
 SELECT 'accounts ' || count(*) FROM "app"."LedgerAccount";
 SELECT 'counterparties ' || count(*) FROM "app"."Counterparty";
 SELECT 'entries ' || count(*) FROM "app"."JournalEntry";

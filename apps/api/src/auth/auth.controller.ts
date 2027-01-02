@@ -1,8 +1,8 @@
 import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import { loginSchema, refreshSchema } from '@mymoney/contracts';
+import { deviceTokenSchema, loginSchema, refreshSchema, type DeviceTokenInput } from '@mymoney/contracts';
 import { ZodPipe } from '../common/zod.pipe';
-import { AuthService } from './auth.service';
+import { AuthService, type AccessClaims } from './auth.service';
 import { Public } from './auth.guard';
 
 @Controller('auth')
@@ -24,6 +24,12 @@ export class AuthController {
   @HttpCode(200)
   refresh(@Body(new ZodPipe(refreshSchema)) body: { refreshToken: string }) {
     return this.auth.refresh(body.refreshToken);
+  }
+
+  @Post('device-token')
+  @HttpCode(200)
+  deviceToken(@Body(new ZodPipe(deviceTokenSchema)) body: DeviceTokenInput, @Req() request: { auth: AccessClaims }) {
+    return this.auth.issueDeviceToken(request.auth.sub, request.auth.fam, body.name);
   }
 
   @Post('logout')
