@@ -6,8 +6,10 @@
       }
     },
     "android": {
-      "package": "com.shaeel45.mymoneyos"
+      "package": "com.shaeel45.mymoneyos",
+      "versionCode": 1
     },
-    "owner": "shaeel45"
+    "owner": "shaeel45",
+    "version": "0.0.1"
   }
 }
