@@ -10,6 +10,9 @@ interface MoneyCapture {
   setAllowedApps(apps: string[]): void;
   getCaptured(): CapturedMessage[];
   removeCaptured(ids: string[]): void;
+  configure(baseUrl: string, deviceToken: string, accounts: Record<string, string>): void;
+  clearSession(): void;
+  syncNow(): void;
   recognizeText(uri: string): Promise<string[]>;
 }
 

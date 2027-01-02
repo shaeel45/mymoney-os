@@ -70,11 +70,12 @@ enum InvestmentEventKind {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  email        String    @unique
+  id           String        @id @default(uuid())
+  email        String        @unique
   passwordHash String
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
   sessions     Session[]
+  deviceTokens DeviceToken[]
   @@schema("app")
 }
 
@@ -86,6 +87,20 @@ model Session {
   familyId    String
   expiresAt   DateTime  @db.Timestamptz(3)
   revokedAt   DateTime? @db.Timestamptz(3)
+  @@index([familyId])
+  @@schema("app")
+}
+
+/// An opaque token for native background capture on one device. Tied to a session family so logout revokes it.
+model DeviceToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  familyId  String
+  name      String?
+  tokenHash String    @unique
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
   @@index([familyId])
   @@schema("app")
 }
@@ -357,8 +372,10 @@ model Suggestion {
   toAccountId String?
   status      SuggestionStatus @default(PENDING)
   entryId     String?
+  notifiedAt  DateTime?        @db.Timestamptz(3)
   createdAt   DateTime         @default(now()) @db.Timestamptz(3)
   @@index([status])
+  @@index([notifiedAt])
   @@schema("app")
 }
 

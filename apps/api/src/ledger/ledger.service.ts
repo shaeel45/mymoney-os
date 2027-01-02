@@ -29,6 +29,15 @@ export interface Draft {
   after?: (entryId: string) => Promise<unknown>;
 }
 
+export interface ReplaceWithTransferInput {
+  previousEntryId: string;
+  fromAccountId: string;
+  toAccountId: string;
+  amount: string;
+  occurredOn: string;
+  description: string;
+}
+
 const present = (e: Entry) => ({
   id: e.id,
   type: e.type,
@@ -185,6 +194,11 @@ export class LedgerService {
 
   /** Atomic and idempotent: a repeated key returns the first result and posts nothing new. */
   async post(key: string, request: unknown, build: (tx: Tx) => Promise<Draft>) {
+    return (await this.postTracked(key, request, build)).entry;
+  }
+
+  /** Like post(), and says whether this call created the entry or replayed an earlier one. */
+  async postTracked(key: string, request: unknown, build: (tx: Tx) => Promise<Draft>) {
     const requestHash = createHash('sha256').update(JSON.stringify(request)).digest('hex');
     const replay = async () => {
       const found = await this.db.journalEntry.findUnique({ where: { idempotencyKey: key }, include: INCLUDE });
@@ -195,22 +209,65 @@ export class LedgerService {
     };
 
     const earlier = await replay();
-    if (earlier) return earlier;
+    if (earlier) return { entry: earlier, created: false };
     try {
       const entry = await this.db.$transaction(async (tx) => {
         const id = await this.write(tx, key, requestHash, await build(tx));
         return tx.journalEntry.findUniqueOrThrow({ where: { id }, include: INCLUDE });
       });
-      return present(entry);
+      return { entry: present(entry), created: true };
     } catch (e) {
       // Two identical requests can race; the loser returns the winner's result.
       if (isUniqueViolation(e) || e instanceof ConflictException) {
         const winner = await replay();
-        if (winner) return winner;
+        if (winner) return { entry: winner, created: false };
       }
       if (e instanceof rules.PostingError) throw new BadRequestException(e.message);
       throw e;
     }
+  }
+
+  /** Reverses an earlier expense or income and posts one transfer, atomically. */
+  async replaceWithTransfer(
+    input: ReplaceWithTransferInput,
+    key: string,
+    after?: (tx: Tx, entryId: string) => Promise<unknown>,
+  ) {
+    return this.postTracked(key, { replace: input }, async (tx) => {
+      await this.lock(tx, input.previousEntryId);
+      const previous = await tx.journalEntry.findUnique({
+        where: { id: input.previousEntryId },
+        include: { lines: true, reversedBy: { select: { id: true } } },
+      });
+      if (!previous || previous.reversedBy || (previous.type !== 'EXPENSE' && previous.type !== 'INCOME')) {
+        throw new ConflictException('The earlier entry can no longer be paired');
+      }
+      const matches = previous.type === 'EXPENSE'
+        ? previous.lines.some((l) => l.accountId === input.fromAccountId && l.side === 'CREDIT' && l.amount.toFixed(2) === input.amount)
+        : previous.lines.some((l) => l.accountId === input.toAccountId && l.side === 'DEBIT' && l.amount.toFixed(2) === input.amount);
+      if (!matches || input.fromAccountId === input.toAccountId) {
+        throw new ConflictException('These two alerts no longer match');
+      }
+      const reversalKey = `${key}-reverse`;
+      await this.write(tx, reversalKey, reversalKey, {
+        type: 'REVERSAL',
+        occurredOn: toDay(previous.occurredOn),
+        description: 'Reversal: paired as a transfer',
+        reversalOfId: previous.id,
+        lines: rules.reverseLines(previous.lines.map((l) => ({ accountId: l.accountId, side: l.side, amount: l.amount.toFixed(2) }))),
+      });
+      return {
+        type: 'TRANSFER',
+        occurredOn: input.occurredOn,
+        description: input.description,
+        lines: rules.transferLines(
+          await this.account(tx, input.fromAccountId),
+          await this.account(tx, input.toAccountId),
+          input.amount,
+        ),
+        after: after ? (entryId) => after(tx, entryId) : undefined,
+      };
+    });
   }
 
   /** Replaces a matching expense and income on two of your accounts with one transfer, atomically. */

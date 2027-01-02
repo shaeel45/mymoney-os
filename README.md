@@ -49,14 +49,28 @@ match; check these, because two real payments can look alike.
 
 ## Automation
 
-Everything found automatically waits in the **Review inbox** until you confirm it.
+Matching bank and wallet alerts post automatically. The **Review inbox** is only for alerts that cannot be
+read safely, come from an unknown app, or have no usable account mapping, plus receipt scans and assistant
+proposals. Nothing in the Review inbox posts until you confirm it.
 
 - **Payment notifications:** in **Automation**, open Android settings and allow notification access. A
   sideloaded app may show this greyed out: open the app's info page, then the menu, then
   "Allow restricted settings". After a bank or wallet app sends a message mentioning money, switch that
   app on and choose its account. Codes, PINs and passwords are dropped and long numbers are masked.
+- **Instant background posting:** after sign-in, the app gives its notification listener an opaque device
+  token (only a hash is stored on the server; logout and refresh-token reuse revoke it). The listener posts
+  allowed alerts straight to the API over HTTPS, even when the app is closed. If the phone is offline or
+  the server fails, alerts wait encrypted on the phone and are retried in the background with WorkManager
+  when the connection returns.
+- **How alerts are posted:** a valid incoming credit becomes **Income** and a valid outgoing debit becomes
+  **Expense**, with the sender, recipient or merchant saved as counterparty. Categories follow your recent
+  choices and keyword rules, then **Uncategorized** (the entry still posts). Two alerts for the same
+  amount in opposite directions on your own accounts within five minutes become one **Transfer**, and the
+  earlier Income or Expense is reversed and replaced. A self-transfer alert naming another of your
+  accounts does the same directly. Repeated alerts are ignored using the bank reference or source, amount,
+  direction and minute.
 - **SMS:** the app requests no SMS permission. If your bank only sends SMS, you can switch on your Messages
-  app; its money messages are then read the same way.
+  app; its money messages are then read the same way (the sender is kept apart for duplicate checks).
 - **Receipts:** scan from the inbox. Text is read on the phone (Latin letters only, not Urdu); the photo is
   deleted afterwards and is not stored with the entry. A total is filled in only when it is labelled.
 - **Reminders:** switch on in Automation. They are refreshed when you open the app.
@@ -101,6 +115,8 @@ Start the API (`npm start`), then use one of:
 - **Stable and private:** install Tailscale on the computer and phone, then `tailscale serve --bg 3000`.
 
 The app works only while your computer and API are running. Offline, new entries wait on the phone.
+Background notification posting needs an `https://` server address; in local development without HTTPS,
+the app falls back to sending alerts while it is open.
 
 ### 2. Build the APK (Expo EAS, needs a free Expo account)
 
@@ -157,12 +173,14 @@ Tests drop and recreate a local database named `mymoney_test`. They refuse remot
 ## API
 
 All routes are under `/v1`. Except login, refresh and health, send `Authorization: Bearer <accessToken>`.
-Posting routes (marked *) also need an `Idempotency-Key` header: a new random value per intended entry,
-reused only when retrying that same entry. Amounts are strings, e.g. `"1500.50"`.
+A native device token from `POST /auth/device-token` is accepted only on `POST /suggestions/notifications`,
+never on other routes. Posting routes (marked *) also need an `Idempotency-Key` header: a new random value
+per intended entry, reused only when retrying that same entry. Amounts are strings, e.g. `"1500.50"`.
 
 | Route | Purpose |
 | --- | --- |
 | `POST /auth/login`, `/auth/refresh`, `/auth/logout` | Session |
+| `POST /auth/device-token` | Issue an opaque notification-capture token tied to the session |
 | `GET`, `POST /accounts`; `PATCH /accounts/:id` | Accounts, including investment, receivable, payable |
 | `GET /accounts/summary` | Assets, liabilities, net worth, liquid assets |
 | `GET /reports/monthly?month=YYYY-MM` | Savings, categories, net worth change, money in and out per account |
@@ -174,7 +192,7 @@ reused only when retrying that same entry. Amounts are strings, e.g. `"1500.50"`
 | `/committees`, `/:id/installments` *, `/:id/payout` * | Committees |
 | `/people`, `/people/:id/actions` * | Lending and borrowing |
 | `/imports`, `PUT /:id/mapping`, `PATCH /:id/rows`, `/:id/confirm`, `/:id/undo` | Statement imports |
-| `/suggestions`, `/notifications`, `/receipt`, `/:id/confirm` *, `/:id/reject` | Review inbox |
+| `/suggestions`, `/notifications`, `/receipt`, `/:id/confirm` *, `/:id/reject` | Auto-post alerts, review inbox, receipts |
 | `GET /reports/insights`, `GET /automation/hints`, `POST /automation/merge-transfer` * | Insights and hints |
 | `GET /assistant/status`, `POST /assistant/messages` | Assistant |
 | `GET /reports/validation` | Checks that the books add up, plus warnings |
@@ -237,9 +255,13 @@ Do this drill monthly.
 
 ## Not yet verified
 
-- The Android capture and scanning code has not been built into an APK. It compiles against the Android
-  library, with stand-ins for the Expo and ML Kit parts. If the EAS build fails, send the log.
-- Reading real UBL, Habib Metro or EasyPaisa notifications, and real receipts.
+- The Android capture, encrypted queue, WorkManager retry and scanning code has not been built into an APK.
+  Earlier native parts were checked with stand-ins; the new Keystore, OkHttp and WorkManager code has not
+  been compiled here. If the EAS build fails, send the log.
+- Reading real NayaPay, UBL Digital, Habib Metro or EasyPaisa notifications (including SMS), background
+  delivery with the app closed, and real receipts.
+- The integration tests for auto-posting, self-transfer pairing, duplicate suppression and device tokens
+  are written but have not been run where no local PostgreSQL was available.
 - The assistant with a real AI service; tests use a scripted stand-in.
 
 - Imports with real UBL, Habib Metro or EasyPaisa statements. PDF reading in particular was tested only

@@ -37,6 +37,18 @@ class MoneyCaptureModule : Module() {
     Function("getCaptured") { CaptureStore(context).queue() }
     Function("removeCaptured") { ids: List<String> -> CaptureStore(context).remove(ids) }
 
+    /** Saves the server address and device token so the listener can post without JavaScript. */
+    Function("configure") { baseUrl: String, deviceToken: String, accounts: Map<String, String> ->
+      val store = CaptureStore(context)
+      store.configure(baseUrl, deviceToken, accounts)
+      if (store.queue().isNotEmpty()) CaptureUploader.uploadAsync(context)
+    }
+    Function("clearSession") {
+      CaptureStore(context).clearSession()
+      CaptureWorker.cancel(context)
+    }
+    Function("syncNow") { CaptureUploader.uploadAsync(context) }
+
     AsyncFunction("recognizeText") { uri: String, promise: Promise ->
       val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
       recognizer.process(InputImage.fromFilePath(context, Uri.parse(uri)))
