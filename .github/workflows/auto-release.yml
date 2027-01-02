@@ -1,0 +1,91 @@
+name: Auto Release on Production Merge
+
+on:
+  push:
+    branches:
+      - production
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump type"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout production
+        uses: actions/checkout@v4
+        with:
+          ref: production
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Bump app.json version & versionCode
+        id: ver
+        run: |
+          node -e '
+            const fs = require("fs");
+            const file = "app.json";
+            const data = JSON.parse(fs.readFileSync(file, "utf8"));
+            const bump = process.env.BUMP || "patch";
+
+            const current = (data.expo?.version || "0.0.0").split(".").map(Number);
+            let [maj, min, pat] = [current[0] || 0, current[1] || 0, current[2] || 0];
+
+            if (bump === "major") { maj += 1; min = 0; pat = 0; }
+            else if (bump === "minor") { min += 1; pat = 0; }
+            else { pat += 1; }
+
+            const nextVersion = `${maj}.${min}.${pat}`;
+            data.expo.version = nextVersion;
+
+            data.expo.android = data.expo.android || {};
+            const nextCode = (data.expo.android.versionCode || 0) + 1;
+            data.expo.android.versionCode = nextCode;
+
+            fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+            console.log(`VERSION=${nextVersion}`);
+            console.log(`VERSION_CODE=${nextCode}`);
+          ' | tee -a "$GITHUB_OUTPUT"
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+
+      - name: Commit app.json, push tag & release
+        env:
+          VERSION: ${{ steps.ver.outputs.VERSION }}
+          VERSION_CODE: ${{ steps.ver.outputs.VERSION_CODE }}
+        run: |
+          TAG="v${VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add app.json
+          git commit -m "chore(release): ${TAG} (versionCode ${VERSION_CODE})"
+          git push origin production
+
+          git tag -a "$TAG" -m "Production release ${TAG}"
+          git push origin "$TAG"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          TAG: v${{ steps.ver.outputs.VERSION }}
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          generate_release_notes: true
